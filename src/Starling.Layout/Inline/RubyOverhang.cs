@@ -62,7 +62,15 @@ internal sealed partial class InlineLayout
             var font = ResolveFontSpec(style);
             var whitespace = WhiteSpaceMode.Resolve(style);
             var previous = run.Owner.Fragments.Count;
-            var content = run.Text.AsSpan();
+            // Measure the text as laid out: collapsing modes can remove a
+            // segment break next to East Asian text instead of keeping a space.
+            var source = whitespace.DiscardSpaces ? DiscardWhitespace(run.Text) : run.Text;
+            var text = TextTransforms.ApplyToRun(source, style, run.Owner, keepLength: false, sourceOffset: run.SourceOffset);
+            if (whitespace.CollapseSpaces && !whitespace.PreserveNewlines)
+            {
+                text = NormalizeWhitespace(text);
+            }
+            var content = text.AsSpan();
             while (!content.IsEmpty)
             {
                 Rune next;
@@ -112,7 +120,7 @@ internal sealed partial class InlineLayout
                     else
                     {
                         var interval = ResolveTabSize(style, size, _lineStates.Peek().ContainerStyle);
-                        available += TabAdvance(cursor + available, interval, size, font);
+                        available += TabAdvance(cursor + available, interval, size, font, UsesUprightGlyphs(style));
                     }
                     continue;
                 }
@@ -127,9 +135,13 @@ internal sealed partial class InlineLayout
                     var side = step < 0 ? Punctuation.Closing : Punctuation.Opening;
                     var fraction = (flags & side) != 0 ? .5 : (flags & Punctuation.Middle) != 0 ? .25 : 0;
                     var width = _measurer.MeasureWidth(next.ToString(), size, font);
+                    // CSS Ruby 1 §5.1 measures the blank part against the
+                    // full-width advance, even when the resolved face uses a
+                    // proportional glyph for the character.
+                    var fullwidth = Math.Max(width, size);
                     // A half-width alternate no longer has the blank
                     // half of the full-width glyph available for overlap.
-                    glyph = fraction == .5 && width <= size * .55 ? 0 : width * fraction;
+                    glyph = fraction == .5 && width <= size * .55 ? 0 : fullwidth * fraction;
                     return available + glyph;
                 }
                 if (automatic > 0 && Rune.IsLetterOrDigit(next))

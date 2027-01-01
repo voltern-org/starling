@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
@@ -307,12 +308,35 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var text = new char[checked(scalars.Length * 2)];
         var index = new int[text.Length];
         var length = 0;
+        int[]? rented = null;
+        Span<int> lineEnds = scalars.Length < 128
+            ? stackalloc int[128]
+            : (rented = ArrayPool<int>.Shared.Rent(scalars.Length + 1));
+        var lineCount = 0;
+        // Bit 21 marks the end of each soft-wrapped line and bit 22 keeps a
+        // break-spaces space in its run; the Unicode.Bidi API has neither.
         for (var i = 0; i < scalars.Length; i++)
         {
-            var rune = new Rune(scalars[i] & 0x1f_ffff);
+            var scalar = scalars[i];
+            var value = scalar & 0x1f_ffff;
+            if ((scalar & (1 << 22)) != 0 && value == ' ')
+            {
+                // L1 resets trailing whitespace to the paragraph level; an ON
+                // neutral with the same implicit resolution keeps the space.
+                value = 0xfffc;
+            }
+            var rune = new Rune(value);
             var count = rune.EncodeToUtf16(text.AsSpan(length));
             index.AsSpan(length, count).Fill(i);
             length += count;
+            if ((scalar & (1 << 21)) != 0)
+            {
+                lineEnds[lineCount++] = length;
+            }
+        }
+        if (lineCount == 0 || lineEnds[lineCount - 1] != length)
+        {
+            lineEnds[lineCount++] = length;
         }
 
         levels.Fill(rightToLeft ? 1 : 0);
@@ -320,23 +344,71 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var seen = new bool[scalars.Length];
         var next = 0;
         var info = BidiInfo.Create(new string(text, 0, length), rightToLeft ? Level.Rtl() : Level.Ltr());
-        foreach (var paragraph in info.Paragraphs)
+        var lineStart = 0;
+        for (var li = 0; li < lineCount; li++)
         {
-            var (paraLevels, ranges) = info.VisualRuns(paragraph, paragraph.Range);
-            foreach (var range in ranges)
+            var lineEnd = lineEnds[li];
+            if (lineEnd <= lineStart)
             {
-                var level = paraLevels[range.Start].IsRtl() ? 1 : 0;
-                for (var utf = range.Start; utf < range.Start + range.Length; utf++)
+                continue;
+            }
+            foreach (var paragraph in info.Paragraphs)
+            {
+                if (paragraph.Range.End <= lineStart)
                 {
-                    var source = index[utf];
-                    levels[source] = level;
-                    if (!seen[source])
+                    continue;
+                }
+                if (paragraph.Range.Start >= lineEnd)
+                {
+                    break;
+                }
+                var start = Math.Max(lineStart, paragraph.Range.Start);
+                var end = Math.Min(lineEnd, paragraph.Range.End);
+                if (start >= end)
+                {
+                    continue;
+                }
+                var (paraLevels, ranges) = info.VisualRuns(paragraph, new TextRange(start, end));
+                foreach (var range in ranges)
+                {
+                    var level = paraLevels[range.Start].IsRtl() ? 1 : 0;
+                    var first = next;
+                    for (var utf = range.Start; utf < range.Start + range.Length; utf++)
                     {
-                        seen[source] = true;
-                        order[next++] = source;
+                        var source = index[utf];
+                        levels[source] = level;
+                        if (!seen[source])
+                        {
+                            seen[source] = true;
+                            order[next++] = source;
+                        }
+                    }
+
+                    // VisualRuns orders runs. UAX #9 L2 also reverses the scalars within an odd run,
+                    // keeping each grapheme cluster's marks after its base.
+                    if (level == 1)
+                    {
+                        order[first..next].Reverse();
+                        for (var group = first; group < next;)
+                        {
+                            var groupEnd = group;
+                            while (groupEnd < next && IsBidiCombining(scalars[order[groupEnd]] & 0x1f_ffff))
+                            {
+                                groupEnd++;
+                            }
+
+                            if (groupEnd < next)
+                            {
+                                groupEnd++;
+                            }
+
+                            order[group..groupEnd].Reverse();
+                            group = groupEnd;
+                        }
                     }
                 }
             }
+            lineStart = lineEnd;
         }
 
         for (var i = 0; i < scalars.Length; i++)
@@ -346,6 +418,15 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
                 order[next++] = i;
             }
         }
+        if (rented is not null)
+        {
+            ArrayPool<int>.Shared.Return(rented);
+        }
+
+        static bool IsBidiCombining(int scalar)
+            => scalar == 0x200d
+                || Rune.GetUnicodeCategory(new Rune(scalar)) is UnicodeCategory.NonSpacingMark
+                    or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
     }
 
     internal (double Cap, double IcWidth, double IcHeight) FontUnitMetrics(double fontSize, FontSpec spec)
@@ -444,6 +525,41 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         // Chrome uses the OS/2 sxHeight, or for a font without one the height
         // of its 'x' glyph rounded out to whole pixels.
         return XHeight(GetFont((float)fontSize, spec));
+    }
+
+    public TextEdgeMetrics TextEdgeMetrics(double fontSize, FontSpec spec)
+    {
+        fontSize *= spec.SizeScale;
+        if (fontSize <= 0)
+        {
+            return default;
+        }
+
+        var font = GetFont((float)fontSize, spec);
+        var (ascent, descent, rawLeading) = ScaledMetrics(font);
+        var leading = Math.Max(0, rawLeading);
+        var over = ascent + Math.Floor(leading / 2);
+        var under = over - (ascent + descent + leading);
+        var metrics = font.FontMetrics;
+        var scale = metrics.UnitsPerEm > 0 ? font.Size / metrics.UnitsPerEm : font.Size / 1000d;
+        var cap = FontUnitMetrics(font).Cap;
+        var ideographicOver = metrics.IdeographicOver != int.MinValue ? metrics.IdeographicOver * scale : over;
+        var ideographicUnder = metrics.IdeographicUnder != int.MinValue ? metrics.IdeographicUnder * scale : under;
+        var ideographicInkOver = metrics.IdeographicInkOver != int.MinValue ? metrics.IdeographicInkOver * scale : ideographicOver;
+        var ideographicInkUnder = metrics.IdeographicInkUnder != int.MinValue ? metrics.IdeographicInkUnder * scale : ideographicUnder;
+        var alphabetic = metrics.RomanBaseline != int.MinValue ? metrics.RomanBaseline * scale : 0;
+        return new TextEdgeMetrics
+        {
+            TextOver = over,
+            TextUnder = under,
+            CapOver = cap,
+            XOver = XHeight(font),
+            IdeographicOver = ideographicOver,
+            IdeographicUnder = ideographicUnder,
+            IdeographicInkOver = ideographicInkOver,
+            IdeographicInkUnder = ideographicInkUnder,
+            Alphabetic = alphabetic,
+        };
     }
 
     internal static double XHeight(Font font)

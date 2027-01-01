@@ -58,8 +58,8 @@ public static class InlineBoxFragments
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            var first = clone || i == 0;
-            var last = clone || i == lines.Count - 1;
+            var first = clone || (box.StartsInline && i == 0);
+            var last = clone || (box.EndsInline && i == lines.Count - 1);
 
             // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
             // removed, so a fragment the box continues past ends at its last ink.
@@ -596,6 +596,7 @@ public static class InlineBoxFragments
                 line.Width = Math.Max(line.Width, run.Width);
             }
 
+            line.Baseline = double.IsNaN(line.Baseline) ? run.Baseline : line.Baseline;
             line.Top = Math.Min(line.Top, run.Y);
             line.Bottom = Math.Max(line.Bottom, run.Y + run.Height);
         }
@@ -606,9 +607,15 @@ public static class InlineBoxFragments
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            var first = clone || i == 0;
-            var last = clone || i == lines.Count - 1;
-            var contentX = line.X + (line.Width - metrics.ContentAreaHeight) / 2;
+            var first = clone || (box.StartsInline && i == 0);
+            var last = clone || (box.EndsInline && i == lines.Count - 1);
+            // A trimmed box keeps its untrimmed baseline: in vertical writing
+            // the content area spans from descent left of the alphabetic
+            // baseline to ascent right of it, so only the trimmed side moves.
+            var trimmed = box.Style?.Get(PropertyId.TextBoxTrim) is CssKeyword { Name: "trim-start" or "trim-end" or "trim-both" };
+            var contentX = trimmed && !double.IsNaN(line.Baseline)
+                ? line.X + line.Width - line.Baseline - (metrics.ContentAreaHeight - metrics.ContentAreaAscent)
+                : line.X + (line.Width - metrics.ContentAreaHeight) / 2;
             var top = first ? padding.Top + border.Top : 0;
             var bottom = last ? padding.Bottom + border.Bottom : 0;
             var left = contentX - padding.Left - border.Left;
@@ -691,7 +698,7 @@ public static class InlineBoxFragments
         {
             foreach (var fragment in anchor.Fragments)
             {
-                runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height));
+                runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height, fragment.Baseline));
             }
         }
 
@@ -702,7 +709,7 @@ public static class InlineBoxFragments
                 case TextBox text:
                     foreach (var fragment in text.Fragments)
                     {
-                        runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height));
+                        runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height, fragment.Baseline));
                     }
 
                     break;
@@ -713,13 +720,14 @@ public static class InlineBoxFragments
         }
     }
 
-    private readonly record struct VerticalRun(int ColumnIndex, double X, double Width, double Y, double Height);
+    private readonly record struct VerticalRun(int ColumnIndex, double X, double Width, double Y, double Height, double Baseline);
 
     private sealed class VerticalLine(int columnIndex, double x, double width)
     {
         public int ColumnIndex { get; } = columnIndex;
         public double X { get; } = x;
         public double Width { get; set; } = width;
+        public double Baseline { get; set; } = double.NaN;
         public double Top { get; set; } = double.PositiveInfinity;
         public double Bottom { get; set; } = double.NegativeInfinity;
     }

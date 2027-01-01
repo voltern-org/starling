@@ -46,23 +46,38 @@ public static class CssValueSerializer
         {
             return Animations.TimingFunction.SpecifiedText(canonical);
         }
-        if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance"
+        if (canonical == "0" && (property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance"
             or "letter-spacing" or "word-spacing"
-            or "inset-inline-start" or "inset-inline-end" or "inset-block-start" or "inset-block-end")
+            or "inset-inline-start" or "inset-inline-end" or "inset-block-start" or "inset-block-end"
+            or "margin-block-start" or "margin-block-end" or "margin-inline-start" or "margin-inline-end"
+            or "padding-block-start" or "padding-block-end" or "padding-inline-start" or "padding-inline-end"
+            or "border-block-start-width" or "border-block-end-width"
+            or "border-inline-start-width" or "border-inline-end-width"
+            || property.StartsWith("scroll-padding-", StringComparison.Ordinal) || property.StartsWith("scroll-margin-", StringComparison.Ordinal)))
         {
             return "0px";
         }
 
-        if (canonical is not null && property is "overflow" or "overscroll-behavior")
+        if (canonical is not null && property is "overflow" or "overscroll-behavior" or "scroll-snap-align" or "scroll-snap-type")
         {
-            // These shorthands omit the second axis when its keyword matches the first.
             var tokens = CssTokenizer.Tokenize(canonical);
             if (tokens is [{ Type: CssTokenType.Ident, Value: var first }, { Type: CssTokenType.Whitespace },
                 { Type: CssTokenType.Ident, Value: var second }, { Type: CssTokenType.Eof }]
-                && first.Equals(second, StringComparison.OrdinalIgnoreCase))
+                && second.Equals(property == "scroll-snap-type" ? "proximity" : first, StringComparison.OrdinalIgnoreCase))
             {
                 return first.ToLowerInvariant();
             }
+        }
+
+        if (canonical is not null && property is "border-block-start" or "border-block-end"
+            or "border-inline-start" or "border-inline-end")
+        {
+            return CanonicalizeBorderSide(canonical) ?? canonical;
+        }
+
+        if (canonical is not null && property is "border-block-color" or "border-inline-color")
+        {
+            return CanonicalizeColorComponents(canonical);
         }
 
         if (canonical is null || !Properties.PropertyRegistry.TryGetPropertyId(property, out var id))
@@ -78,6 +93,67 @@ public static class CssValueSerializer
         }
 
         return Properties.PropertyRegistry.IsColorProperty(id) ? SpecifiedColor(value) ?? canonical : canonical;
+    }
+
+    // CSS Backgrounds 3 §4.4 and CSS Logical 1 §4: a border side serializes
+    // its components in <line-width> || <line-style> || <color> order.
+    private static string? CanonicalizeBorderSide(string value)
+    {
+        var components = new Parser.CssParser(value).ParseComponentValueList();
+        if (Values.CssValueParser.ContainsSubstitutionFunction(components))
+        {
+            return null;
+        }
+
+        var parts = new string?[3];
+        foreach (var component in components)
+        {
+            if (component is Parser.CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            var parsed = Values.CssValueParser.ParseComponentValue(component);
+            var slot = Properties.PropertyRegistry.IsBorderStyle(parsed) ? 1
+                : Properties.PropertyRegistry.IsColorLike(parsed) ? 2 : 0;
+            if (parts[slot] is not null)
+            {
+                return null;
+            }
+
+            parts[slot] = slot == 2 ? SpecifiedColor(component) ?? CssomText.Verbatim([component])
+                : parsed is Values.CssNumber { Value: 0 } ? "0px" : CssomText.Verbatim([component]);
+        }
+
+        return string.Join(' ', parts.Where(static part => part is not null));
+    }
+
+    // CSS Color 4 §15.1: each <color> component serializes canonically.
+    private static string CanonicalizeColorComponents(string value)
+    {
+        var components = new Parser.CssParser(value).ParseComponentValueList();
+        if (Values.CssValueParser.ContainsSubstitutionFunction(components))
+        {
+            return value;
+        }
+
+        var sb = new StringBuilder(value.Length);
+        foreach (var component in components)
+        {
+            if (component is Parser.CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            if (sb.Length > 0)
+            {
+                sb.Append(' ');
+            }
+
+            sb.Append(SpecifiedColor(component) ?? CssomText.Verbatim([component]));
+        }
+
+        return sb.ToString();
     }
 
     internal static string TransitionName(Values.CssKeyword name) => name.Name is "none" or "auto" or "match-element"

@@ -208,19 +208,43 @@ public abstract record ClipShape
     }
 
     /// <summary>
-    /// The <c>clip-path</c> of <paramref name="style"/> as it applies to the
-    /// box of <paramref name="element"/> with border box
-    /// <paramref name="borderBox"/>, or null when nothing clips: the value is
-    /// <c>none</c>, or a <c>url()</c> that names no <c>&lt;clipPath&gt;</c>
-    /// in the element's document.
+    /// The intersection of applicable CSS clips, or null when neither property clips the box.
     /// </summary>
     public static ClipShape? FromStyle(ComputedStyle? style, Element? element, Rect borderBox, Edges margin, Edges border, Edges padding)
-        => style?.Get(PropertyId.ClipPath) switch
+    {
+        var path = style?.Get(PropertyId.ClipPath) switch
         {
             CssClipPath { IsUrl: true } url => ClipPathReference.Resolve(element, url.UrlFragmentId, borderBox),
             CssClipPath { IsNone: false } clip => Resolve(clip, ReferenceBox(clip.GeometryBox, borderBox, margin, border, padding)),
             _ => null,
         };
+
+        if (style?.Get(PropertyId.Clip) is not CssFunctionValue { Name: "rect", Arguments: [var t, var r, var b, var l] }
+            || style.Get(PropertyId.Position) is not CssKeyword { Name: "absolute" or "fixed" })
+        {
+            return path;
+        }
+
+        // CSS Masking 1, Appendix A: both horizontal offsets start at the left border edge.
+        static double Offset(CssValue value, double auto) => value switch
+        {
+            CssLength length => length.Value,
+            CssKeyword { Name: "auto" } => auto,
+            _ => 0,
+        };
+
+        var left = Offset(l, 0);
+        var top = Offset(t, 0);
+        var width = Offset(r, borderBox.Width) - left;
+        var height = Offset(b, borderBox.Height) - top;
+        if (width <= 0 || height <= 0)
+        {
+            return Empty.Instance;
+        }
+
+        var region = new RoundedBox(new Rect(borderBox.X + left, borderBox.Y + top, width, height), CornerRadii.None);
+        return path is null ? region : new Intersection(path, region);
+    }
 
     /// <summary>
     /// CSS Masking 1 §7.1: the reference box a geometry-box keyword selects.

@@ -837,6 +837,10 @@ public sealed class ComputedStyle
         {
             return ColorFunctionSerializer.Scheme(value is CssValueList list ? list.Values : [value]);
         }
+        if (property == PropertyId.AspectRatio)
+        {
+            return ToCssText(PropertyRegistry.ExpandRatio(value));
+        }
         if (value is CssLength { Value: not 0 })
         {
             foreach (var (width, style) in LineWidths)
@@ -848,6 +852,10 @@ public sealed class ComputedStyle
             }
         }
 
+        if (property == PropertyId.LineClamp && value is CssLineClamp lineClamp)
+        {
+            return lineClamp.Serialize(includeLegacy: false);
+        }
         if (property == PropertyId.TextSpacing)
         {
             return ShorthandSerializer.TextSpacing(ToCssText(Get(PropertyId.TextSpacingTrim)), ToCssText(Get(PropertyId.TextAutospace)));
@@ -878,6 +886,13 @@ public sealed class ComputedStyle
         if (property == PropertyId.Scale && value is not ScaleValue && TransformParser.AsScale(value) is { } scale)
         {
             return scale.ToString();
+        }
+
+        if (property is PropertyId.ScrollSnapAlign or PropertyId.ScrollSnapType
+            && value is CssValueList { Values: [CssKeyword axis, CssKeyword second] }
+            && second.Name == (property == PropertyId.ScrollSnapType ? "proximity" : axis.Name))
+        {
+            return axis.Name;
         }
 
         if (property == PropertyId.LetterSpacing && value is CssLength { Value: 0 } or CssNumber { Value: 0 })
@@ -1508,6 +1523,7 @@ public sealed class ComputedStyle
         => value switch
         {
             CssTextShadow shadow => TextShadowToCssText(shadow),
+            CssLineClamp lineClamp => lineClamp.Serialize(includeLegacy: false),
             CssKeyword keyword => keyword.Name,
             CssNumber number => number.Value.ToString(CultureInfo.InvariantCulture),
             CssPercentage percentage => percentage.ToString(),

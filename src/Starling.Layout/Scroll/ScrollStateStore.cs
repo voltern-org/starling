@@ -106,6 +106,9 @@ public sealed class ScrollStateStore
         public int MovedAt;             // OffsetVersion after the offset last moved
         public ScrollbarAxes Bars;      // when each axis shows its scrollbar
         public int GeometryAt;          // GeometryVersion after the bar geometry last changed
+        public ScrollSnapContainer? Snap; // measured snap positions from the last layout
+        public SnapTargetKey? SnappedX;  // snap area the axis last selected
+        public SnapTargetKey? SnappedY;
     }
 
     private struct StickyEntry
@@ -372,22 +375,39 @@ public sealed class ScrollStateStore
     public void WriteRoot(double x, double y) => WriteDestination(null, x, y, relative: false);
 
     /// <summary>Coordinates are resolved CSS pixel offsets. Only relative operations change scroll direction.
-    /// A null element targets the viewport.</summary>
+    /// A null element targets the viewport. A container with snap positions resolves the
+    /// destination to a snap position before the offset is stored.</summary>
     public void WriteDestination(Element? element, double x, double y, bool relative)
     {
         AssertNotInLayoutPass();
         var entry = element is null ? _root : _entries.GetValueOrDefault(element);
-        if (!WriteEntry(ref entry, x, y, relative))
+        var oldKeyX = entry.SnappedX;
+        var oldKeyY = entry.SnappedY;
+        if (entry.Snap is { } snap && snap.HasAnySnap)
+        {
+            var resolution = snap.Resolve(relative, entry.X, entry.Y, x, y, x, y, preferX: null, preferY: null);
+            x = resolution.X;
+            y = resolution.Y;
+            entry.SnappedX = resolution.XKey;
+            entry.SnappedY = resolution.YKey;
+        }
+
+        var moved = WriteEntry(ref entry, x, y, relative);
+        if (!moved && entry.SnappedX == oldKeyX && entry.SnappedY == oldKeyY)
         {
             return;
         }
 
-        entry.MovedAt = element is null ? ++OffsetVersion : RecordElementMove();
+        if (moved)
+        {
+            entry.MovedAt = element is null ? ++OffsetVersion : RecordElementMove();
+        }
+
         if (element is null)
         {
             _root = entry;
         }
-        else
+        else if (moved || entry.Snap is not null)
         {
             _entries[element] = entry;
         }
@@ -565,6 +585,21 @@ public sealed class ScrollStateStore
         _root.Generation = _generation;
     }
 
+    /// <summary>Records the snap positions measured for <paramref name="element"/>.</summary>
+    internal void RecordSnap(Element element, ScrollSnapContainer? snap)
+    {
+        if (!_entries.TryGetValue(element, out var e))
+        {
+            return;
+        }
+
+        e.Snap = snap;
+        _entries[element] = e;
+    }
+
+    /// <summary>Records the viewport's snap positions.</summary>
+    internal void RecordRootSnap(ScrollSnapContainer? snap) => _root.Snap = snap;
+
     /// <summary>Record one sticky element's layout-time constraints. Runs from
     /// the position pass, which walks the full tree every pass (full and
     /// incremental alike), so every live sticky element re-records each pass
@@ -621,6 +656,7 @@ public sealed class ScrollStateStore
 
         if (_entries.Count == 0)
         {
+            SnapAfterLayout();
             return;
         }
 
@@ -654,6 +690,7 @@ public sealed class ScrollStateStore
             }
         }
         _scratch.Clear();
+        SnapAfterLayout();
     }
 
     /// <summary>
@@ -674,6 +711,7 @@ public sealed class ScrollStateStore
 
         if (_entries.Count == 0)
         {
+            SnapAfterLayout();
             return;
         }
 
@@ -693,6 +731,67 @@ public sealed class ScrollStateStore
             }
         }
         _scratch.Clear();
+        SnapAfterLayout();
+    }
+
+    // Re-snaps every container after its geometry and snap positions are measured.
+    private void SnapAfterLayout()
+    {
+        _ = TrySnapEntry(ref _root, isRoot: true);
+
+        if (_entries.Count == 0)
+        {
+            return;
+        }
+
+        _scratch.Clear();
+        foreach (var kv in _entries)
+        {
+            _scratch.Add(kv.Key);
+        }
+
+        foreach (var el in _scratch)
+        {
+            var e = _entries[el];
+            if (TrySnapEntry(ref e, isRoot: false))
+            {
+                _entries[el] = e;
+            }
+        }
+        _scratch.Clear();
+    }
+
+    private bool TrySnapEntry(ref Entry e, bool isRoot)
+    {
+        var changed = false;
+        if (e.Snap is { } snap && snap.HasAnySnap)
+        {
+            var resolution = snap.Resolve(false, e.X, e.Y, e.X, e.Y, e.X, e.Y, e.SnappedX, e.SnappedY);
+            var moved = resolution.X != e.X || resolution.Y != e.Y;
+            if (moved)
+            {
+                e.X = resolution.X;
+                e.Y = resolution.Y;
+                e.Pending = true;
+                e.MovedAt = isRoot ? ++OffsetVersion : RecordElementMove();
+                changed = true;
+            }
+
+            if (e.SnappedX != resolution.XKey || e.SnappedY != resolution.YKey)
+            {
+                e.SnappedX = resolution.XKey;
+                e.SnappedY = resolution.YKey;
+                changed = true;
+            }
+        }
+        else if (e.Snap is null && (e.SnappedX is not null || e.SnappedY is not null))
+        {
+            e.SnappedX = null;
+            e.SnappedY = null;
+            changed = true;
+        }
+
+        return changed;
     }
 
     /// <summary>Copy every entry's element into <paramref name="into"/>

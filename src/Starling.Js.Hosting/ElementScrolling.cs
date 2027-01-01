@@ -126,11 +126,12 @@ public static class ElementScrolling
     /// step reads the element's position again, so it sees the inner steps.</summary>
     public static void IntoView(ILayoutHost host, Element e, ScrollAlign blockAlign, ScrollAlign inlineAlign)
     {
-        if (!host.TryGetBoundingClientRect(e, out _))
+        if (!host.TryGetBoundingClientRect(e, out _) || ContentVisibility.HasSkippedAncestor(host, e))
         {
             return;
         }
 
+        var snapAlign = host.GetComputedProperty(e, "scroll-snap-align");
         for (var p = e.ParentElement; p is not null; p = p.ParentElement)
         {
             if (IsDocumentScroller(p))
@@ -146,8 +147,32 @@ public static class ElementScrolling
             // The target in the scroller's own border-box space, where the
             // scrollport starts at its border; a scroll offset is the
             // target's distance from the scrollport plus the current offset.
-            var nx = ResolveScrollAlign(inlineAlign, m.ScrollLeft, m.ScrollLeft + target.X - m.ClientLeft, target.Width, m.ClientWidth);
-            var ny = ResolveScrollAlign(blockAlign, m.ScrollTop, m.ScrollTop + target.Y - m.ClientTop, target.Height, m.ClientHeight);
+            // CSS Scroll Snap 1 §6.2: prefer the target's own snap position
+            // even if the requested alignment would select a nearer sibling.
+            var (xAlign, yAlign) = (inlineAlign, blockAlign);
+            if (snapAlign is not ("" or "none"))
+            {
+                var type = host.GetComputedProperty(p, "scroll-snap-type");
+                if (type.EndsWith(" mandatory", StringComparison.Ordinal))
+                {
+                    var axis = type.AsSpan(0, type.IndexOf(' '));
+                    var split = snapAlign.IndexOf(' ');
+                    var block = split < 0 ? snapAlign.AsSpan() : snapAlign.AsSpan(0, split);
+                    var inline = snapAlign.AsSpan(split + 1);
+                    var vertical = host.GetComputedProperty(p, "writing-mode") is not ("" or "horizontal-tb");
+                    if (axis is "x" or "both" or "pair" || axis.SequenceEqual(vertical ? "block" : "inline"))
+                    {
+                        xAlign = SnapAlignment(vertical ? block : inline, xAlign);
+                    }
+                    if (axis is "y" or "both" or "pair" || axis.SequenceEqual(vertical ? "inline" : "block"))
+                    {
+                        yAlign = SnapAlignment(vertical ? inline : block, yAlign);
+                    }
+                }
+                snapAlign = "none";
+            }
+            var nx = ResolveScrollAlign(xAlign, m.ScrollLeft, m.ScrollLeft + target.X - m.ClientLeft, target.Width, m.ClientWidth);
+            var ny = ResolveScrollAlign(yAlign, m.ScrollTop, m.ScrollTop + target.Y - m.ClientTop, target.Height, m.ClientHeight);
             host.SetScrollOffset(p, nx, ny);
         }
 
@@ -163,6 +188,14 @@ public static class ElementScrolling
             }
         }
     }
+
+    private static ScrollAlign SnapAlignment(ReadOnlySpan<char> value, ScrollAlign fallback) => value switch
+    {
+        "center" => ScrollAlign.Center,
+        "start" => ScrollAlign.Start,
+        "end" => ScrollAlign.End,
+        _ => fallback,
+    };
 
     private static double ResolveScrollAlign(ScrollAlign align, double current, double pos, double size, double port)
     {

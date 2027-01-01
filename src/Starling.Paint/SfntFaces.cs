@@ -16,6 +16,7 @@ internal static class SfntFaces
     private const uint CollectionTag = 0x74746366; // 'ttcf'
     private const uint Os2Tag = 0x4F532F32;        // 'OS/2'
     private const uint HeadTag = 0x68656164;       // 'head'
+    private const uint BaseTag = 0x42415345;       // 'BASE'
     private const uint FvarTag = 0x66766172;       // 'fvar'
     private const uint WghtTag = 0x77676874;       // 'wght'
     private const uint WdthTag = 0x77647468;       // 'wdth'
@@ -331,6 +332,7 @@ internal static class SfntFaces
         byte[]? fvar = null;
         byte[]? hhea = null;
         byte[]? post = null;
+        byte[]? baseTable = null;
         var outlines = false;
         foreach (var record in records)
         {
@@ -353,6 +355,9 @@ internal static class SfntFaces
                     break;
                 case 0x706F7374: // post
                     post = ReadAt(font, record.Offset, Math.Min(record.Length, 12));
+                    break;
+                case BaseTag when record.Length <= MaxStyleTableLength:
+                    baseTable = ReadAt(font, record.Offset, record.Length);
                     break;
             }
         }
@@ -389,7 +394,7 @@ internal static class SfntFaces
 
         var slope = italic ? FontFaceSlope.Italic : FontFaceSlope.Upright;
         var axes = ReadAxes(fvar, ref weight, ref width, ref slope);
-        return new Face(new FontFaceTraits(weight, width, slope), new SfntMetrics(head, hhea, os2, post), axes);
+        return new Face(new FontFaceTraits(weight, width, slope), new SfntMetrics(head, hhea, os2, post, baseTable), axes);
     }
 
     // A variable face supports the whole range of its wght and wdth axes. A

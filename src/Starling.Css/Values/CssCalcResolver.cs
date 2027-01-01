@@ -20,12 +20,17 @@ public static class CssCalcResolver
             return CssBorderImage.ComputeSlice(value, ctx);
         }
         var resolved = Resolve(value, ctx, SystemColors.AppliesTo(property));
-        // The unit exemption for zero affects syntax only. A box edge
-        // expanded from a shorthand still computes to an absolute length.
+        // The unit exemption for zero affects syntax only.
+        if (property == PropertyId.TextIndent && resolved is CssValueList { Values: [CssNumber { Value: 0 }, ..] } indent)
+        {
+            var values = indent.Values.ToArray();
+            values[0] = CssLength.Zero;
+            return new CssValueList(values);
+        }
         if (resolved is CssNumber { Value: 0 } && property is PropertyId.PaddingTop or PropertyId.PaddingRight
             or PropertyId.PaddingBottom or PropertyId.PaddingLeft or PropertyId.MarginTop or PropertyId.MarginRight
             or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.Top or PropertyId.Right
-            or PropertyId.Bottom or PropertyId.Left)
+            or PropertyId.Bottom or PropertyId.Left or PropertyId.TextIndent)
         {
             return CssLength.Zero;
         }

@@ -82,7 +82,13 @@ Use `await frame.ExportAsync(cancellationToken)` for an independent, writable `R
 
 `RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. Replace `SixLabors.ImageSharp.Size` with `ViewportSize` in existing callers. The page-session API does not expose ImageSharp types; the renderer still uses ImageSharp internally.
 
-### Positioned elements
+### Layout and positioned elements
+
+On absolute and fixed boxes, `clip: rect()` limits paint and hit testing. The offsets start at the top left of the border box. An `auto` edge follows the matching border edge. If `clip-path` also applies, only the area inside both clips remains visible.
+
+When a block splits an inline box, only the outer ends keep their edge decorations. In balanced columns, Starling checks where it can split nested blocks. It also checks break rules on flex and grid items at row boundaries.
+
+Tables divide extra height among row groups, then among rows. Spanning cells can raise the minimum height of several rows. Percentage columns leave room for the minimum widths of other columns.
 
 Sticky boxes track the nearest scroll container on each axis. A clipped axis does not scroll. When a script scrolls to a sticky box, Starling uses its shifted position. See [CSS Positioned Layout Level 3, §3.4.1](https://www.w3.org/TR/css-position-3/#stickypos-scroll).
 
@@ -102,7 +108,7 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - Within a fallback priority group, Starling keeps the collection's face order. It does not yet use the text's language to choose regional glyphs.
 - On iOS and Mac Catalyst, Starling searches `/System/Library/Fonts` and its subdirectories for fallback fonts.
 - On Android, Starling searches the fonts in `/system/fonts` for fallback fonts.
-- In a right-to-left paragraph, layout places the words on each text-only line in visual order. Latin words within an Arabic sentence retain their left-to-right order.
+- Layout places words, images and inline blocks in visual order. Latin words within an Arabic sentence retain their left-to-right order.
 - A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
 - With an explicit CSS line height, the text baseline depends on the font’s ascent and descent. The font’s line gap contributes to `line-height: normal`.
 - If ascent and descent total one em and the line gap is zero, layout keeps the fractional baseline until paint.
@@ -735,15 +741,23 @@ Use `@font-feature-values` to name OpenType features for a font family. `font-va
 
 Use `@font-palette-values` to define a named palette. Script can read the descriptors on `CSSFontPaletteValuesRule`. Starling computes `font-palette` and `palette-mix()`. It does not apply the palette to color font glyphs.
 
-`text-decoration-thickness`, `text-underline-position` and `text-underline-offset` affect the line geometry. The default underline uses the font's metrics. `text-decoration-skip-ink` controls gaps where the line crosses ink. A `text-shadow` can include a spread radius or use `inset`.
+`text-decoration-thickness`, `text-underline-position` and `text-underline-offset` affect the line geometry. The font's underline position sets the top edge of the default stroke. `text-decoration-skip-ink` controls gaps where the line crosses ink. A `text-shadow` can include a spread radius or use `inset`.
 
-Ruby annotations can appear over, under or between base characters. `ruby-align` distributes extra space in the base or annotation. `text-emphasis` adds a mark to each eligible character. A combined upright sequence gets one mark. `text-emphasis-position` selects the side of the line.
+Ruby annotations can appear over, under or between base characters. `ruby-align` distributes extra space in the base or annotation. An annotation can extend into the blank space of adjacent fullwidth punctuation. `text-emphasis` adds a mark to each eligible character. A combined upright sequence gets one mark. `text-emphasis-position` selects the side of the line.
 
 HTML text paint rounds fragment tops to CSS pixels before device scaling. Upright glyphs retain quarter-device-pixel horizontal positions, including in text masks and shadows. Image draws use linear interpolation to avoid the color overshoot of cubic interpolation. These choices reduce differences from Chrome on Linux; they do not establish pixel-identical output.
 
 Collapsible whitespace at the end of a text node keeps the preceding words’ glyph positions and widths intact. Whitespace collapses across empty inlines and positioned descendants. A wrapping space between two nowrap runs can still separate lines. With `white-space-collapse: discard`, layout removes document spaces, tabs and segment breaks before shaping. Preserved tabs advance to tab stops measured from the block’s content edge. With `pre-wrap`, spaces at the end of a block contribute to its max-content width and can hang when they overflow the last line. A terminal preserved newline ends the line. Unicode space separators keep their glyph widths and can hang beyond a line’s alignment edge. Table layout ignores indentation between rows and cells even when a cell preserves spaces.
 
 `white-space-trim` removes spaces before, inside or after content, including at inline boundaries. Use `text-indent: each-line 2em` to indent the first line and the lines after forced breaks. Add `hanging` to indent the other lines instead.
+
+In horizontal lines, `baseline-source: first` or `last` selects the baseline of an inline block. A scroll container keeps the baseline within its border. A textarea uses its bottom edge for `last`.
+
+Use `text-box-trim` to trim the first or last line, or both. `text-box-edge` selects the font metrics for those edges. For example, `text-box: trim-both cap alphabetic` trims from the top of capital letters to the alphabetic baseline.
+
+When a child's writing mode turns the inline axis by 90 degrees, a percentage size needs a limit along that axis. If the parent has no fixed size, Starling uses the viewport and any tighter limits from the parent or a scroll container.
+
+Animations blend `text-indent` lengths and percentages when both ends use the same keywords. They round numeric hyphenation limits to whole numbers. An animated `tab-size` cannot drop below zero.
 
 When whitespace collapses, a line break between wide, fullwidth or halfwidth characters disappears unless either neighbor is Hangul. A zero-width space next to a line break also removes the break. Preserved line breaks remain in the text.
 
@@ -756,6 +770,8 @@ By default, Starling separates ideographs from adjacent letters and digits by on
 `text-spacing-trim` adjusts spacing between fullwidth punctuation marks and at line breaks. Starling uses the font’s OpenType `halt` feature if it supplies a narrower glyph advance. `space-all` keeps the original advances. With `hanging-punctuation`, `first` and `last` let an opening or closing mark extend past the paragraph edge. For stops and commas, `allow-end` does this only if the mark would overflow. `force-end` does it even if the mark fits.
 
 When a block uses a vertical writing mode inside a horizontal container, its automatic height depends on its contents. The container and viewport limit the available height. An unbreakable item can exceed this limit. Use `text-orientation` to keep characters upright or turn them sideways. `text-combine-upright: all` places a run in a single 1em cell. `digits` limits this to digit sequences. The default maximum is two digits. An explicit maximum can be two, three or four.
+
+With `text-orientation: upright` in `vertical-rl` or `vertical-lr`, `1ch` uses the height of an upright zero. Starling gives each upright digit one em.
 
 `text-wrap: balance` adjusts soft breaks within each paragraph to distribute text across its lines. It can shorten one line without shortening preceding lines, and penalizes a final line with one unbreakable word. The available width on each line accounts for floats. A forced break starts a new paragraph for balancing. The legacy `word-break: break-word` value permits emergency breaks within a word.
 
@@ -791,9 +807,17 @@ Scripted frames sample `scroll-state()` after animation callbacks and before res
 
 Flex and grid factors that total less than one can leave space unused. For example, a single `0.5fr` track in a 400px grid with no intrinsic minimum takes 200px.
 
+A flex item can give its children a definite height before the browser measures their width. For example, a square image with `height: 100%` in a row item stretched to 50px contributes 50px to its width.
+
+`element.style` keeps `flex-start` and `flex-end` when it expands `place-items`, `place-content` or `place-self`. `getComputedStyle()` reports `flow-start` and `flow-end`. A bare `justify-items: legacy` takes the parent's legacy alignment, or `normal` if the parent has none.
+
 An auto-height grid treats percentage rows as `auto` when it measures its height. It then resolves the percentages against that height. The rows can overflow without increasing the grid's height.
 
 A subgrid uses its parent's tracks on each subgridded axis. Its contents can increase the size of those tracks. With `display: grid-lanes`, items share tracks on one axis and stack independently on the other. Use `grid-template-columns` or `grid-template-rows` to select the track axis.
+
+With `grid-lanes-pack: dense`, later items can fill earlier gaps in tracks of the same size. This can change their visual order. In a regular grid, fixed track limits cap an item's automatic minimum size. An item with `justify-self: start` can still overflow a narrow track to fit an unbreakable word.
+
+For a grid item, `getComputedStyle()` reports percentage padding in pixels. The grid area's inline size sets the scale. For example, `padding-top: 25%` in a 120px column gives 30px in horizontal writing mode.
 
 Block fragments have separate border boxes. For example, a tall empty Grid or Flex container can continue in the next column. `getClientRects()` returns its fragments in content order. Pointer hit testing excludes the column gap. Some positioned descendants and floats still use a single border box across a column break.
 
@@ -833,15 +857,23 @@ Script reads use the document's animation time, even between host frames. When o
 
 Use `anchor-name` to name a box. `anchor-scope` limits where that name is visible. An absolutely positioned or fixed box can use `position-anchor`, `position-area`, `anchor()` and `anchor-size()` to place and size itself relative to the anchor. `position-try-fallbacks` supplies alternatives when the box overflows. Define named alternatives with `@position-try`. `position-visibility` controls when the positioned box is visible.
 
+When an inline anchor wraps or splits around a block, its bounds span the fragments that hold its content. An empty opening on the previous line does not extend those bounds.
+
+`size`, `min-size` and `max-size` set both physical dimensions. In block flow, `stretch` fills the available space with the margin box. `stretch()` sets that box to a length or percentage. `margin-trim` trims child margins at the selected block edges.
+
+`line-clamp` limits the lines in a block. The legacy `-webkit-line-clamp` form needs a vertical `-webkit-box` or `-webkit-inline-box`.
+
+Mandatory scroll snapping uses `scroll-snap-align` to select a destination. `scroll-margin` expands the target area. `scroll-padding` reduces the area used for alignment. Both accept logical edges. A relative scroll stops at an intervening `scroll-snap-stop: always` target.
+
 Starling parses and computes the following properties without applying them to layout or paint.
 
-`animation-range-start`, `animation-range-end`, `animation-timeline`, `baseline-source`, `mask-clip`, `mask-composite`, `mask-origin`, `overflow-clip-margin`, `scroll-behavior`, the `scroll-margin-*` and `scroll-padding-*` longhands, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-*`, `scrollbar-gutter`, `shape-image-threshold`, `timeline-scope` and `view-timeline-*`.
+`animation-range-start`, `animation-range-end`, `animation-timeline`, `mask-clip`, `mask-composite`, `mask-origin`, `overflow-clip-margin`, `scroll-behavior`, `scroll-marker-group`, `scroll-timeline-*`, `scrollbar-gutter`, `shape-image-threshold`, `text-size-adjust`, `timeline-scope` and `view-timeline-*`.
 
 A declaration block answers script from its longhands. `getPropertyValue` of a shorthand returns a value only when the block holds every longhand of the shorthand with the same priority and the shorthand can express them. `all` sets every property except `direction` and `unicode-bidi`. `cssText` writes longhands as the shorthand that expresses them, the shorthand with the most longhands first. `removeProperty` of a longhand leaves the other longhands of its shorthand. `page-break-before`, `page-break-after` and `page-break-inside` are legacy shorthands of the `break-` properties. `grid` sets the `grid-template-` properties and resets `grid-auto-flow`, `grid-auto-rows` and `grid-auto-columns`; its `auto-flow` forms set one axis of the explicit grid and the automatic flow of the other. `setProperty` ignores a value that has a semicolon or `!important` outside a block, and it ends a function or block that the value leaves open. A script edit of an element's inline style sets the `style` attribute to `style.cssText`, and the element keeps the edited declarations: the cascade reads them, not the attribute text, until the attribute gets a different value. An edit that leaves no declaration sets the attribute to the empty string and keeps it on the element. A box or pair shorthand serializes without a component that repeats, `flex` serializes its three longhands and keeps the text of a math function, and `setProperty` moves a declaration after a later one of the same logical property group with the other mapping. When the value of one longhand has no text that parses back to it, an edit that splits its shorthand leaves the shorthand whole.
 
 The first valid `<meta name="color-scheme">` selects the document's scheme from the supported list and the host preference. A CSS `color-scheme` declaration can change an element's palette. System colors and `light-dark()` use the element's scheme.
 
-`getComputedStyle` accepts escaped pseudo-element selectors. It returns styles for `::before`, `::after`, `::marker`, `::placeholder`, `::backdrop` and `::file-selector-button`. For `::before` and `::after`, `width` and `height` return the used size when a box exists. An element with `display: contents` can generate these boxes.
+`getComputedStyle` accepts escaped pseudo-element selectors. It returns styles for `::before`, `::after`, `::marker`, `::placeholder`, `::backdrop`, `::file-selector-button`, `::scroll-marker`, `::scroll-marker-group` and `::scroll-button()`. Scroll button arguments match by physical direction in the originating element's writing mode. `::scroll-marker`, `::scroll-marker-group` and `::scroll-button()` do not generate boxes. The `:target-current`, `:target-before` and `:target-after` pseudo-classes parse and match nothing. For `::before` and `::after`, `width` and `height` return the used size when a box exists. An element with `display: contents` can generate these boxes.
 
 The declaration that `getComputedStyle` returns lists the custom properties that have a value after the longhands. It is empty while the element is not connected, is outside the flat tree, or is in a document that has no browsing context or whose frame element has no box. A call on an element of another document reads the style of that document. `line-height` resolves to `normal` or to a length. An `auto` or percentage margin resolves to the used margin of the box. An `auto` minimum size stays `auto` on a flex or grid item and on a box with a preferred aspect ratio, and resolves to `0px` on any other element and in a `display: none` subtree.
 

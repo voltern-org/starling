@@ -22,6 +22,11 @@ public static class RenderedText
         }
 
         var walker = new Walker(host);
+        if (walker.IsInSkippedContents(element))
+        {
+            return string.Empty;
+        }
+
         if (!walker.IsBeingRendered(element))
         {
             return element.TextContent;
@@ -67,7 +72,13 @@ public static class RenderedText
         Preserve,
     }
 
-    private readonly record struct BoxStyle(string Display, bool Visible, WhiteSpace WhiteSpace, string TextTransform, bool Blockified)
+    private readonly record struct BoxStyle(
+        string Display,
+        bool Visible,
+        WhiteSpace WhiteSpace,
+        string TextTransform,
+        bool Blockified,
+        bool SkipsContents)
     {
         public bool IsFlexOrGrid => Display is "flex" or "inline-flex" or "grid" or "inline-grid" or "grid-lanes" or "inline-grid-lanes";
 
@@ -110,14 +121,30 @@ public static class RenderedText
             var visibility = host.GetComputedProperty(element, "visibility");
             var floated = host.GetComputedProperty(element, "float") is not ("" or "none");
             var position = host.GetComputedProperty(element, "position");
+            var skipsContents = host.GetComputedProperty(element, "content-visibility") == "hidden"
+                && ContentVisibility.Applies(element, display);
             style = new BoxStyle(
                 display,
                 visibility is "" or "visible",
                 ParseWhiteSpace(element),
                 host.GetComputedProperty(element, "text-transform"),
-                floated || position is "absolute" or "fixed");
+                floated || position is "absolute" or "fixed",
+                skipsContents);
             _styles[element] = style;
             return style;
+        }
+
+        public bool IsInSkippedContents(Element element)
+        {
+            for (var ancestor = Parent(element); ancestor is not null; ancestor = Parent(ancestor))
+            {
+                if (Style(ancestor).SkipsContents)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private WhiteSpace ParseWhiteSpace(Element element)
@@ -215,6 +242,11 @@ public static class RenderedText
 
         public void Children(Element parent, BoxStyle parentStyle)
         {
+            if (parentStyle.SkipsContents)
+            {
+                return;
+            }
+
             foreach (var child in parent.ChildNodes)
             {
                 if (!RendersChild(parent, child) || (Range is { } range && !range.IntersectsNode(child)))
@@ -306,7 +338,8 @@ public static class RenderedText
         private void ElementNode(Element element, BoxStyle parentStyle)
         {
             var style = Style(element);
-            if (style.Display == "none" || (Range is not null && host.GetComputedProperty(element, "user-select") == "none"))
+            if (style.Display == "none" || style.SkipsContents
+                || (Range is not null && host.GetComputedProperty(element, "user-select") == "none"))
             {
                 return;
             }

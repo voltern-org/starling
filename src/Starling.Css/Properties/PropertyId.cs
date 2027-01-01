@@ -459,4 +459,25 @@ public enum PropertyId
 
     // CSS Position 4 §3.4.
     Overlay,
+
+    TextBoxTrim,
+    TextBoxEdge,
+    TextSizeAdjust,
+    ScrollMarginBlockStart,
+    ScrollMarginBlockEnd,
+    ScrollMarginInlineStart,
+    ScrollMarginInlineEnd,
+    ScrollPaddingBlockStart,
+    ScrollPaddingBlockEnd,
+    ScrollPaddingInlineStart,
+    ScrollPaddingInlineEnd,
+    OverflowBlock,
+    OverflowInline,
+
+    // CSS Overflow 5 §3.1.3.
+    ScrollMarkerGroup,
+    MarginTrim,
+
+    // CSS Masking 1, Appendix A.
+    Clip,
 }

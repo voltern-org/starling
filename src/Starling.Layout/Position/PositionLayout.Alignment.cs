@@ -22,19 +22,55 @@ internal sealed partial class PositionLayout
 
     // CSS Position 3 §§4.1–4.3. The containing block selects the axes.
     // Self-relative edges use the item's parallel axis, which can differ.
-    private static (AxisAlignment X, AxisAlignment Y) PositionedAlignment(
+    private (AxisAlignment X, AxisAlignment Y) PositionedAlignment(
         Box.Box box, PositionKind kind, WritingMode mode, ComputedStyle? containingStyle)
     {
         var (reverseX, reverseY) = ReversedAxes(mode, containingStyle);
         var (selfX, selfY) = ReversedAxes(ModeOf(box.Style), box.Style);
         var horizontal = mode is WritingMode.HorizontalTb;
-        var scrollable = kind is PositionKind.Absolute && box.ContainingBlockBox is { } cb && StickyLayout.IsScrollContainer(cb);
+        var scrollable = kind is PositionKind.Absolute && !box.InTopLayer
+            && (box.ContainingBlockBox is { } cb ? StickyLayout.IsScrollContainer(cb) : box.Parent is not null);
         var stretchNormal = box is not ImageBox && !Table.TableLayout.IsTable(box);
-        return (Axis(horizontal, reverseX, selfX), Axis(!horizontal, reverseY, selfY));
+        var limit = kind is PositionKind.Fixed ? FixedScrollableOverflowLimit(box) : null;
+        return (Axis(xAxis: true, reverseX, selfX), Axis(xAxis: false, reverseY, selfY));
 
-        AxisAlignment Axis(bool inline, bool reverse, bool self)
-            => ResolveAlignment(box.Style?.Get(inline ? PropertyId.JustifySelf : PropertyId.AlignSelf),
+        AxisAlignment Axis(bool xAxis, bool reverse, bool self)
+        {
+            var inline = xAxis == horizontal;
+            var alignment = ResolveAlignment(box.Style?.Get(inline ? PropertyId.JustifySelf : PropertyId.AlignSelf),
                 inline, reverse, self, mode, scrollable, stretchNormal);
+            if (limit is { } area && !alignment.ExplicitOverflow)
+            {
+                alignment = alignment with { OverflowLimit = xAxis ? (area.X, area.Right) : (area.Y, area.Bottom) };
+            }
+            return alignment;
+        }
+    }
+
+    // CSS Align 3 §4.4.1.2: a fixed-positioned box with default overflow
+    // alignment and a default anchor that scrolls with the content uses the
+    // scroll container's scrollable overflow area as its overflow limit rect.
+    private Rect? FixedScrollableOverflowLimit(Box.Box box)
+    {
+        if (!box.FixedToViewport || box.InTopLayer || box.AnchorLayout?.Anchor is not { } anchor
+            || anchor.FixedToViewport || StickyLayout.ScrollContainerOf(anchor) is not null)
+        {
+            return null;
+        }
+
+        var root = box;
+        while (root.Parent is { } parent)
+        {
+            root = parent;
+        }
+
+        var local = _initialContainingBlock;
+        var frame = NaturalFrameOf(root);
+        var left = Math.Min(local.X, Math.Min(frame.X, frame.X - root.Margin.Left));
+        var top = Math.Min(local.Y, Math.Min(frame.Y, frame.Y - root.Margin.Top));
+        var right = Math.Max(local.Right, Math.Max(frame.Right, frame.Right + root.Margin.Right));
+        var bottom = Math.Max(local.Bottom, Math.Max(frame.Bottom, frame.Bottom + root.Margin.Bottom));
+        return new Rect(left, top, right - left, bottom - top);
     }
 
     private static AxisAlignment ResolveAlignment(CssValue? value, bool inline, bool reverse, bool self,
@@ -57,12 +93,19 @@ internal sealed partial class PositionLayout
             | (qualifier == "last" ? AlignmentEdges.LastBaseline : AlignmentEdges.None)
             | (inline && mode is WritingMode.SidewaysLr ? AlignmentEdges.LineLeftHigh : AlignmentEdges.None)
             | (scrollable ? AlignmentEdges.Scrollable : AlignmentEdges.None);
-        return new(normal ? null : keyword, edges, inline, normal ? stretchNormal : keyword == "stretch");
+        return new(normal ? null : keyword, edges, inline, normal ? stretchNormal : keyword == "stretch")
+        {
+            ExplicitOverflow = qualifier is "safe" or "unsafe",
+        };
     }
 
     private readonly record struct AxisAlignment(string? Position, AlignmentEdges Edges, bool Inline, bool Stretch,
         double Before = 0, double After = 0, double? Target = null, bool IgnoreAutoMargins = false)
     {
+        public bool ExplicitOverflow { get; init; }
+
+        public (double Start, double End)? OverflowLimit { get; init; }
+
         public bool Reversed => (Edges & AlignmentEdges.ParentStartHigh) != 0;
 
         public double Fraction()
@@ -98,7 +141,7 @@ internal sealed partial class PositionLayout
 #if STARLING_BLOOD_ENGINE
             Span<double> sizes = [extent, lowInset, highInset, marginBox, Target ?? 0];
             var flags = (int)Edges | (Target.HasValue ? 64 : 0);
-            if (Starling.Codecs.BloodNative.AbsoluteAlignment(Position, flags, sizes) is { } valid)
+            if (OverflowLimit is null && Starling.Codecs.BloodNative.AbsoluteAlignment(Position, flags, sizes) is { } valid)
             {
                 return (valid ? sizes[0] : lowInset) - Before;
             }
@@ -125,6 +168,11 @@ internal sealed partial class PositionLayout
             {
                 var first = Math.Min(0, low);
                 var last = Math.Max(extent, high) - marginBox;
+                if (OverflowLimit is { } limit)
+                {
+                    first = Math.Min(first, limit.Start);
+                    last = Math.Max(last, limit.End - marginBox);
+                }
                 if ((Edges & AlignmentEdges.Scrollable) != 0)
                 {
                     offset = Reversed ? Math.Min(offset, last) : Math.Max(offset, first);

@@ -74,6 +74,39 @@ internal sealed partial class GridLayout
         private int TrackCount => count;
         public bool Horizontal => horizontal;
         public bool NeedMinima => needMinima;
+        public TrackDef[]? Tracks { get; init; }
+        public double Gap { get; set; }
+
+        // css-grid-2 §6.6: the stretch fit into a grid area whose tracks all
+        // have a fixed max sizing function, minus the item's outer edges.
+        public double AutomaticMinimumLimit(AxisSpec spec, double outside)
+        {
+            if (Tracks is not { } tracks || spec.Start is null && spec.Span != tracks.Length)
+            {
+                return double.PositiveInfinity;
+            }
+
+            var start = spec.Start ?? 0;
+            if (start < 0 || start > tracks.Length - spec.Span || !SpansAutoMin(tracks, start, spec.Span))
+            {
+                return double.PositiveInfinity;
+            }
+
+            var total = 0d;
+            for (var t = start; t < start + spec.Span; t++)
+            {
+                var track = tracks[t];
+                if (track.Collapsed || track.MaxKind != SizeKind.Px)
+                {
+                    return double.PositiveInfinity;
+                }
+
+                total += track.Max;
+            }
+
+            total += Gap * Math.Max(0, spec.Span - 1);
+            return Math.Max(0, total - outside);
+        }
 
         public void Add(AxisSpec spec, double minimum, double maximum, double? minContent = null, double? withoutAuto = null)
         {

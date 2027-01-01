@@ -161,7 +161,8 @@ internal sealed partial class BlockLayout
 
                 // Adjacent spanners share ordinary block flow, including
                 // collapse of the margins between them (CSS Multicol 1 §6).
-                var spanHeight = LayoutBlockChildren(parent, width, height, measure, reuseHeight, outer: null, firstSpanner, i + 1, children);
+                var spanHeight = LayoutBlockChildren(parent, width, height, measure, reuseHeight, outer: null, firstSpanner, i + 1, children,
+                    trimBlockStart: firstSpanner == 0, trimBlockEnd: i + 1 == children.Count);
                 for (var j = firstSpanner; j <= i; j++)
                 {
                     var spanner = children[j];
@@ -188,7 +189,8 @@ internal sealed partial class BlockLayout
                 return 0;
             }
 
-            var naturalHeight = LayoutBlockChildren(parent, columns.Width, height, measure, reuseHeight, outer: null, first, end, children);
+            var naturalHeight = LayoutBlockChildren(parent, columns.Width, height, measure, reuseHeight, outer: null, first, end, children,
+                trimBlockStart: first == 0, trimBlockEnd: end == children.Count);
             var remaining = height is { } limit ? Math.Max(0, limit - y) : (double?)null;
             var (used, occupied) = columns.Place(parent, naturalHeight, width, remaining, rtl, first, end, followedBySpanner, children, this, canSliceSubtree: null);
             var length = followedBySpanner ? used : Math.Max(used, remaining ?? 0);

@@ -105,7 +105,7 @@ public static class CssomViewQueries
 
         for (var current = element; current is not null; current = FlatTree.InheritanceParent(current))
         {
-            if (current != element && host.GetComputedProperty(current, "content-visibility") == "hidden")
+            if (current != element && ContentVisibility.SkipsContents(host, current))
             {
                 return false;
             }

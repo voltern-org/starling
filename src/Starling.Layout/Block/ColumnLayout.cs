@@ -74,13 +74,16 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
             }
 
             var projectsChildren = block is not null && child.Children.Count > 0 && CanProjectChildren(child, frame.Height);
+            var plain = block is not null && child.Children.Count > 0 && IsPlainProjectable(child);
             var slicing = SliceMode.None;
             if (child is BlockBox && child.Style is { } style && CanSliceBlock(child, style)
-                && (child.Children.Count == 0 || projectsChildren || canSliceSubtree?.Invoke(child) == true))
+                && (child.Children.Count == 0 || projectsChildren || canSliceSubtree?.Invoke(child) == true || plain))
             {
                 slicing = style.Get(PropertyId.BreakInside) is CssKeyword { Name: "avoid" or "avoid-column" }
                     ? SliceMode.ColumnStart : SliceMode.Anywhere;
             }
+
+            var project = projectsChildren || (plain && slicing != SliceMode.None);
 
             if (child is AnonymousBlockBox { ColumnLineStarts: { Count: > 0 } starts })
             {
@@ -117,10 +120,13 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
             else
             {
                 var bottom = block?.ColumnBlockEnd(child) ?? frame.Bottom;
+                var pieceSlice = bottom == frame.Bottom ? slicing : SliceMode.None;
+                var probeSlice = plain && pieceSlice != SliceMode.None;
                 pieces.Add(new Piece(child, frame.Y, bottom, atBoundary)
                 {
-                    Slicing = bottom == frame.Bottom ? slicing : SliceMode.None,
-                    ProjectChildren = projectsChildren,
+                    Slicing = pieceSlice,
+                    ProjectChildren = project,
+                    Limits = probeSlice ? SliceLimits.Of(child, frame) : null,
                 });
                 if (bottom > frame.Bottom)
                 {
@@ -336,6 +342,64 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
 
     private enum SliceMode : byte { None, ColumnStart, Anywhere }
 
+    private readonly record struct SliceLimits(double ContentTop, double ContentBottom, (double Start, double End)[] Blocked)
+    {
+        public static SliceLimits Of(Box.Box box, Rect frame)
+        {
+            var contentTop = frame.Y + box.Border.Top + box.Padding.Top;
+            var contentBottom = Math.Max(contentTop, frame.Bottom - box.Border.Bottom - box.Padding.Bottom);
+            var blocked = new List<(double Start, double End)>();
+            if (box.Children.Count > 0)
+            {
+                CollectBlocked(box, contentTop, blocked);
+            }
+
+            return new SliceLimits(contentTop, contentBottom, blocked.Count == 0 ? [] : [.. blocked]);
+        }
+
+        private static void CollectBlocked(Box.Box parent, double originY, List<(double Start, double End)> blocked)
+        {
+            foreach (var child in parent.Children)
+            {
+                if (BlockLayout.IsOutOfFlow(child.Style))
+                {
+                    continue;
+                }
+
+                var top = originY + child.Frame.Y;
+                var bottom = top + child.Frame.Height;
+                if (BlockLayout.IsFloat(child.Style) || child is not BlockBox box || child is AnonymousBlockBox
+                    || !CanSliceBlock(box, box.Style!) || child.Style!.Get(PropertyId.BreakInside) is CssKeyword { Name: "avoid" or "avoid-column" })
+                {
+                    if (bottom > top)
+                    {
+                        blocked.Add((top, bottom));
+                    }
+
+                    continue;
+                }
+
+                // Decorations stay with the first and last fragment.
+                var childContentTop = top + box.Border.Top + box.Padding.Top;
+                var childContentBottom = Math.Max(childContentTop, bottom - box.Border.Bottom - box.Padding.Bottom);
+                if (childContentTop > top)
+                {
+                    blocked.Add((top, childContentTop));
+                }
+
+                if (bottom > childContentBottom)
+                {
+                    blocked.Add((childContentBottom, bottom));
+                }
+
+                if (box.Children.Count > 0)
+                {
+                    CollectBlocked(box, childContentTop, blocked);
+                }
+            }
+        }
+    }
+
     private readonly record struct Piece(Box.Box Box, double Top, double Bottom, Break Before)
     {
         public int Line { get; init; }
@@ -347,6 +411,36 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
         public double Y { get; init; }
         public SliceMode Slicing { get; init; }
         public bool ProjectChildren { get; init; }
+        public SliceLimits? Limits { get; init; }
+    }
+
+    private static bool IsPlainProjectable(Box.Box box)
+    {
+        if (box is TextBox)
+        {
+            return true;
+        }
+
+        if (box is not BlockBox)
+        {
+            return false;
+        }
+
+        if (box is not AnonymousBlockBox && !BlockLayout.IsBlockFlowWithoutFormattingContext(box))
+        {
+            return false;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (child.Frame.Bottom > box.Frame.Height - box.Border.Top - box.Padding.Top + 1d / 1024
+                || BlockLayout.IsOutOfFlow(child.Style) || BlockLayout.IsFloat(child.Style) || !IsPlainProjectable(child))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void MoveInlineContent(Box.Box box, List<double> starts, List<Piece> pieces, int firstLine, Rect bounds)
@@ -479,10 +573,11 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
                 {
                     var edge = origin + limit;
                     var canSlice = piece.Slicing == SliceMode.Anywhere || piece.Slicing == SliceMode.ColumnStart && !hasContent;
-                    if (placed is not null && canSlice && slices < maxSlices && edge > piece.Top && edge < piece.Bottom
-                        && (!hasContent || piece.Bottom - piece.Top > limit))
+                    if ((placed is not null || piece.Limits.HasValue) && canSlice && slices < maxSlices
+                        && (!hasContent || piece.Bottom - piece.Top > limit)
+                        && TrySlice(piece, origin, edge, out var sliceEdge))
                     {
-                        sliceAt = edge;
+                        sliceAt = sliceEdge;
                         slices++;
                     }
 
@@ -539,6 +634,48 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
                 }
             }
         }
+    }
+
+    private static bool TrySlice(Piece piece, double origin, double edge, out double cut)
+    {
+        cut = 0;
+        if (piece.Limits is not { } limits)
+        {
+            if (edge > piece.Top && edge < piece.Bottom)
+            {
+                cut = edge;
+                return true;
+            }
+
+            return false;
+        }
+
+        var candidate = Math.Min(edge, limits.ContentBottom - 1d / 1024);
+        if (candidate <= limits.ContentTop)
+        {
+            return false;
+        }
+
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var (start, end) in limits.Blocked)
+            {
+                if (candidate > start && candidate < end)
+                {
+                    candidate = start;
+                    changed = true;
+                }
+            }
+        }
+
+        if (candidate <= limits.ContentTop || candidate <= piece.Top || candidate <= origin || candidate >= piece.Bottom)
+        {
+            return false;
+        }
+
+        cut = candidate;
+        return true;
     }
 
     private static bool AllowsLineBreak(Piece first, Piece next)

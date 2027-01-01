@@ -99,9 +99,8 @@ fn snap_decoration_edge(value: f64, scale: f64) -> f64 {
     std.f64.floor(value * scale + 0.5) / scale
 }
 
-// CSS Text Decoration 4 §§2.4, 2.8. An explicit stroke grows outward
-// from its snapped inside edge. Convert the OpenType underline center
-// to an inside edge when the font supplies all geometry.
+// CSS Text Decoration 4 §§2.4, 2.8. Every stroke grows outward from its
+// snapped inside edge; the OpenType underline position is that top edge.
 fn decoration_positions(mut values: [f64]) -> i32 {
     if values.len() != 11 {
         return 0
@@ -132,8 +131,7 @@ fn decoration_positions(mut values: [f64]) -> i32 {
     let distance = if side == 2.0 { descent } else if side == 3.0 { ascent }
         else if side == 1.0 { position }
         else if std.f64.is_nan(offset) {
-            let center = if position == 0.0 { actual } else { position }
-            if requested == 0.0 { center - half } else { center }
+            if position == 0.0 { actual } else { position }
         }
         else { 0.0 }
     let sign = if side == 3.0 { -1.0 } else { 1.0 }

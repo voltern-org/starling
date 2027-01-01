@@ -29,6 +29,7 @@ public static partial class Interpolator
         }
 
         var keepStart = progress is < 0.5;
+        var unchanged = progress is 0 or 1;
         var result = new CssValue[keepStart ? a.Count : b.Count];
         int i = 0, j = 0;
         while (true)
@@ -37,7 +38,12 @@ public static partial class Interpolator
             SkipLineNames(b, ref j, !keepStart);
             if (i == a.Count || j == b.Count)
             {
-                return i == a.Count && j == b.Count ? new CssValueList(result) : null;
+                if (i != a.Count || j != b.Count)
+                {
+                    return null;
+                }
+
+                return unchanged ? (keepStart ? from : to) : new CssValueList(result);
             }
 
             var combined = CombineGridTrack(a[i], b[j], progress);
@@ -45,6 +51,7 @@ public static partial class Interpolator
             {
                 return null;
             }
+            unchanged = unchanged && combined == (keepStart ? a[i] : b[j]);
             result[keepStart ? i : j] = combined;
             i++;
             j++;

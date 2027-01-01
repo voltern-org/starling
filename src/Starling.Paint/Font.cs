@@ -75,8 +75,14 @@ internal sealed class SfntMetrics
     public int AverageCharWidth { get; }
     public int MaxCharWidth { get; }
     public int CapHeight { get; }
+    public int IdeographicOver { get; private set; } = int.MinValue;
+    public int IdeographicUnder { get; private set; } = int.MinValue;
+    public int IdeographicInkOver { get; private set; } = int.MinValue;
+    public int IdeographicInkUnder { get; private set; } = int.MinValue;
+    public int RomanBaseline { get; private set; } = int.MinValue;
 
-    public SfntMetrics(ReadOnlySpan<byte> head, ReadOnlySpan<byte> hhea, ReadOnlySpan<byte> os2, ReadOnlySpan<byte> post)
+    public SfntMetrics(ReadOnlySpan<byte> head, ReadOnlySpan<byte> hhea, ReadOnlySpan<byte> os2, ReadOnlySpan<byte> post,
+        ReadOnlySpan<byte> baseTable = default)
     {
         UnitsPerEm = Read(head, 18);
         MaxCharWidth = Read(head, 40) - Read(head, 36);
@@ -92,6 +98,101 @@ internal sealed class SfntMetrics
         HorizontalMetrics = os2.Length >= 74 && (Read(os2, 62) & 0x80) != 0
             ? (Read(os2, 68), Read(os2, 70), Read(os2, 72))
             : (Read(hhea, 4), Read(hhea, 6), Read(hhea, 8));
+        ReadBaselines(baseTable);
+    }
+
+    // OpenType BASE §4.2 horizontal axis: icfb/icft are the ideographic ink
+    // edges and ideo/idtp the ideographic em-box edges, in design units.
+    private void ReadBaselines(ReadOnlySpan<byte> table)
+    {
+        if (table.Length < 8)
+        {
+            return;
+        }
+
+        var axisOffset = BinaryPrimitives.ReadUInt16BigEndian(table[4..]);
+        if (axisOffset == 0 || axisOffset + 4 > table.Length)
+        {
+            return;
+        }
+
+        var axis = table[axisOffset..];
+        var tagListOffset = BinaryPrimitives.ReadUInt16BigEndian(axis);
+        var scriptListOffset = BinaryPrimitives.ReadUInt16BigEndian(axis[2..]);
+        if (tagListOffset == 0 || scriptListOffset == 0 || axisOffset + tagListOffset + 2 > table.Length
+            || axisOffset + scriptListOffset + 2 > table.Length)
+        {
+            return;
+        }
+
+        var tagList = table[(axisOffset + tagListOffset)..];
+        var tagCount = BinaryPrimitives.ReadUInt16BigEndian(tagList);
+        if (2 + (tagCount * 4) > tagList.Length)
+        {
+            return;
+        }
+
+        var scriptList = table[(axisOffset + scriptListOffset)..];
+        var scriptCount = BinaryPrimitives.ReadUInt16BigEndian(scriptList);
+        for (var s = 0; s < scriptCount; s++)
+        {
+            var record = 2 + (s * 6);
+            if (record + 6 > scriptList.Length)
+            {
+                return;
+            }
+
+            var scriptOffset = BinaryPrimitives.ReadUInt16BigEndian(scriptList[(record + 4)..]);
+            if (scriptOffset + 6 > scriptList.Length)
+            {
+                continue;
+            }
+
+            var script = scriptList[scriptOffset..];
+            var valuesOffset = BinaryPrimitives.ReadUInt16BigEndian(script);
+            if (valuesOffset == 0 || valuesOffset + 4 > script.Length)
+            {
+                continue;
+            }
+
+            var values = script[valuesOffset..];
+            var coordCount = BinaryPrimitives.ReadUInt16BigEndian(values[2..]);
+            if (4 + (coordCount * 2) > values.Length)
+            {
+                continue;
+            }
+
+            for (var c = 0; c < coordCount && c < tagCount; c++)
+            {
+                var coordOffset = BinaryPrimitives.ReadUInt16BigEndian(values[(4 + (c * 2))..]);
+                if (coordOffset + 4 > values.Length)
+                {
+                    continue;
+                }
+
+                var coordinate = BinaryPrimitives.ReadInt16BigEndian(values[(coordOffset + 2)..]);
+                switch (BinaryPrimitives.ReadUInt32BigEndian(tagList[(2 + (c * 4))..]))
+                {
+                    case 0x69647470: // idtp
+                        IdeographicOver = coordinate;
+                        break;
+                    case 0x6964656F: // ideo
+                        IdeographicUnder = coordinate;
+                        break;
+                    case 0x69636674: // icft
+                        IdeographicInkOver = coordinate;
+                        break;
+                    case 0x69636662: // icfb
+                        IdeographicInkUnder = coordinate;
+                        break;
+                    case 0x726F6D6E: // romn
+                        RomanBaseline = coordinate;
+                        break;
+                }
+            }
+
+            return;
+        }
     }
 
     private static int Read(ReadOnlySpan<byte> table, int offset) =>

@@ -7,6 +7,47 @@ namespace Starling.Css.Animations;
 
 public static partial class Interpolator
 {
+    private static CssValue? CombineText(PropertyId property, CssValue from, CssValue to, double? progress)
+    {
+        var a = (from as CssValueList)?.Values;
+        var b = (to as CssValueList)?.Values;
+        if (property == PropertyId.TextIndent)
+        {
+            if (a is null && b is null)
+            {
+                return CombineDimension(from, to, progress, signed: true);
+            }
+            if (a is not { Count: 2 or 3 } || b?.Count != a.Count || a[1] != b[1] || (a.Count == 3 && a[2] != b[2])
+                || CombineDimension(a[0], b[0], progress, signed: true) is not { } length)
+            {
+                return null;
+            }
+            return new CssValueList(a.Count == 2 ? [length, a[1]] : [length, a[1], a[2]]);
+        }
+
+        if (a is null && b is null)
+        {
+            return from is CssNumber && to is CssNumber ? Limit(from, to) : null;
+        }
+
+        // A missing second limit means auto. A missing third repeats the second.
+        if (a is not { Count: 2 or 3 } || b is not { Count: 2 or 3 }
+            || Limit(a[0], b[0]) is not { } word || Limit(a[1], b[1]) is not { } before
+            || Limit(a[^1], b[^1]) is not { } after)
+        {
+            return null;
+        }
+        return CssHyphenationLimits.Specified(new CssValueList([word, before, after]));
+
+        CssValue? Limit(CssValue x, CssValue y) => (x, y) switch
+        {
+            (CssNumber n, CssNumber m) => new CssNumber(progress is { } p
+                ? Blend(n.Value, m.Value, p, 0, int.MaxValue, integer: true) : n.Value + m.Value),
+            (CssKeyword { Name: "auto" }, CssKeyword { Name: "auto" }) => x,
+            _ => null,
+        };
+    }
+
     // CSS Text §8. The normal spacing keyword interpolates as zero.
     private static CssValue? CombineSpacing(CssValue from, CssValue to, double? progress)
     {
@@ -20,17 +61,17 @@ public static partial class Interpolator
         or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft
         or PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left
         or PropertyId.ScrollPaddingTop or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft
-        or PropertyId.RowGap or PropertyId.ColumnGap or PropertyId.ColumnWidth
+        or PropertyId.RowGap or PropertyId.ColumnGap or PropertyId.ColumnWidth or PropertyId.FitTolerance
         or PropertyId.OutlineWidth or PropertyId.OutlineOffset or PropertyId.ColumnRuleWidth
         or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth
         or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
-        or PropertyId.TextIndent or PropertyId.VerticalAlign or PropertyId.FontSize;
+        or PropertyId.VerticalAlign or PropertyId.FontSize;
 
     private static bool SignedDimension(PropertyId property) => property is
         PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft
         or PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left
         or PropertyId.TextDecorationThickness or PropertyId.TextUnderlineOffset
-        or PropertyId.TextIndent or PropertyId.VerticalAlign or PropertyId.OutlineOffset;
+        or PropertyId.VerticalAlign or PropertyId.OutlineOffset;
 
     // CSS Values §5.6. Interpolation of a length and a percentage produces
     // a calculation. Its percentage basis can change after we sample it.

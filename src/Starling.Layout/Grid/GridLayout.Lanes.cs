@@ -45,6 +45,8 @@ internal sealed partial class GridLayout
         public SubgridTracks Subgrid;
     }
 
+    private readonly record struct LaneSlot(double Start, double End, int Item);
+
     // CSS Grid 3 §3–6. Only the grid axis has tracks. The other axis uses
     // the running end of each track, so an item's position is known before
     // measuring the item that follows it.
@@ -53,6 +55,8 @@ internal sealed partial class GridLayout
         TrackContributions? collect)
     {
         var direction = LaneDirection.Read(style);
+        var dense = style.Get(PropertyId.GridLanesPack) is CssKeyword { Name: "dense" }
+            || ReadAutoFlow(style).Dense;
         if (subgrid.HorizontalStack is { } stackHorizontal)
         {
             // Grid 3 §3.2. A regular grid sharing the parent's stacking
@@ -143,15 +147,11 @@ internal sealed partial class GridLayout
         var cursor = 0;
         var stackExtent = 0d;
         var placements = new LaneItem[items.Count];
+        var slots = dense ? new List<LaneSlot>?[count] : null;
         for (var i = 0; i < items.Count; i++)
         {
             var spec = specs[i];
             var start = spec.Start ?? GridLanePlacement.Start(ends, spec.Span, cursor, direction.TrackReverse, tolerance);
-            if (spec.Start is null)
-            {
-                cursor = direction.TrackReverse ? count - start : start + spec.Span;
-            }
-
             var maximum = 0d;
             for (var t = start; t < start + spec.Span; t++)
             {
@@ -169,11 +169,39 @@ internal sealed partial class GridLayout
             var outer = horizontal
                 ? placed.Height + item.Padding.Vertical + item.Border.Vertical + item.Margin.Vertical
                 : placed.Width + item.Padding.Horizontal + item.Border.Horizontal + item.Margin.Horizontal;
-            var end = maximum + Math.Max(0, outer);
-            stackExtent = Math.Max(stackExtent, end);
-            for (var t = start; t < start + spec.Span; t++)
+            var outerSize = Math.Max(0, outer);
+            var backfilled = false;
+            if (slots is not null && maximum > 0 && double.IsFinite(maximum)
+                && FindDenseSlot(slots, axis, tracks, count, spec, start, outerSize, stackGap, tolerance,
+                    direction.TrackReverse, out var denseTrack, out var denseStart) && denseStart < maximum)
             {
-                ends[t] = end + stackGap;
+                placed.Track = denseTrack;
+                placed.Start = denseStart;
+                backfilled = true;
+            }
+            var end = placed.Start + outerSize;
+            if (!backfilled && spec.Start is null)
+            {
+                cursor = direction.TrackReverse ? count - start : start + spec.Span;
+            }
+            if (backfilled)
+            {
+                for (var t = placed.Track; t < placed.Track + placed.Span; t++)
+                {
+                    ends[t] = Math.Max(ends[t], end + stackGap);
+                }
+            }
+            else
+            {
+                for (var t = placed.Track; t < placed.Track + placed.Span; t++)
+                {
+                    ends[t] = end + stackGap;
+                }
+            }
+            stackExtent = Math.Max(stackExtent, end);
+            if (slots is not null)
+            {
+                AddLaneSlot(slots, placed.Track, placed.Span, placed.Start, end, i);
             }
         }
 
@@ -181,26 +209,189 @@ internal sealed partial class GridLayout
         var offset = LaneStackOffset(style, stackContent, stackSpace - stackExtent, stackReversed, direction.FillReverse);
         // §6.4: align an item in the space before the following item, or
         // before the end of the stacking range for the last item in a track.
-        Array.Fill(ends, stackExtent + stackGap);
-        for (var i = placements.Length - 1; i >= 0; i--)
+        if (slots is null)
         {
-            ref var placed = ref placements[i];
-            var next = stackExtent + stackGap;
-            for (var t = placed.Track; t < placed.Track + placed.Span; t++)
+            Array.Fill(ends, stackExtent + stackGap);
+            for (var i = placements.Length - 1; i >= 0; i--)
             {
-                next = Math.Min(next, ends[t]);
-                ends[t] = placed.Start;
-            }
+                ref var placed = ref placements[i];
+                var next = stackExtent + stackGap;
+                for (var t = placed.Track; t < placed.Track + placed.Span; t++)
+                {
+                    next = Math.Min(next, ends[t]);
+                    ends[t] = placed.Start;
+                }
 
-            var stackCell = Math.Max(0, next - stackGap - placed.Start);
-            var stackStart = offset + (direction.FillReverse ? stackExtent - placed.Start - stackCell : placed.Start);
-            PlaceLaneItem(items[i], placed, axis, horizontal, trackSpace, stackStart, stackCell, stackSpace, stackReversed);
+                var stackCell = Math.Max(0, next - stackGap - placed.Start);
+                var stackStart = offset + (direction.FillReverse ? stackExtent - placed.Start - stackCell : placed.Start);
+                PlaceLaneItem(items[i], placed, axis, horizontal, trackSpace, stackStart, stackCell, stackSpace, stackReversed);
+            }
+        }
+        else
+        {
+            var bounds = new double[placements.Length];
+            Array.Fill(bounds, stackExtent + stackGap);
+            for (var t = 0; t < count; t++)
+            {
+                if (slots[t] is not { } list)
+                {
+                    continue;
+                }
+                for (var k = 0; k < list.Count; k++)
+                {
+                    var next = k + 1 < list.Count ? list[k + 1].Start : stackExtent + stackGap;
+                    var index = list[k].Item;
+                    if (next < bounds[index])
+                    {
+                        bounds[index] = next;
+                    }
+                }
+            }
+            for (var i = 0; i < placements.Length; i++)
+            {
+                ref var placed = ref placements[i];
+                var stackCell = Math.Max(0, bounds[i] - stackGap - placed.Start);
+                var stackStart = offset + (direction.FillReverse ? stackExtent - placed.Start - stackCell : placed.Start);
+                PlaceLaneItem(items[i], placed, axis, horizontal, trackSpace, stackStart, stackCell, stackSpace, stackReversed);
+            }
         }
 
         var naturalWidth = horizontal ? trackExtent : stackExtent;
         container.GridPositioningTracks = new PositioningTracks(horizontal ? axis : stackAxis, horizontal ? stackAxis : axis,
             availableWidth is null or 0 ? naturalWidth : null);
         return explicitHeight ?? (horizontal ? (emptyHeight ? 0 : stackExtent) : trackExtent);
+    }
+
+    private static bool FindDenseSlot(List<LaneSlot>?[] slots, PositioningAxis axis, TrackDef[]? tracks, int count,
+        AxisSpec spec, int normalStart, double outer, double gap, double tolerance, bool reverse,
+        out int chosenTrack, out double chosenStart)
+    {
+        chosenTrack = -1;
+        chosenStart = 0;
+        if (spec.Start is { } fixedStart)
+        {
+            if (!LaneSpanAvailable(tracks, fixedStart, spec.Span))
+            {
+                return false;
+            }
+            chosenTrack = fixedStart;
+            chosenStart = LaneSpace(slots, fixedStart, spec.Span, outer, gap);
+            return true;
+        }
+
+        var normal = SpanExtent(axis.Positions, axis.Sizes, normalStart, spec.Span);
+        var minimum = double.PositiveInfinity;
+        for (var start = 0; start + spec.Span <= count; start++)
+        {
+            if (!LaneSpanAvailable(tracks, start, spec.Span)
+                || Math.Abs(SpanExtent(axis.Positions, axis.Sizes, start, spec.Span) - normal) > 1e-6)
+            {
+                continue;
+            }
+            var y = LaneSpace(slots, start, spec.Span, outer, gap);
+            if (y < minimum)
+            {
+                minimum = y;
+            }
+        }
+        if (!double.IsFinite(minimum))
+        {
+            return false;
+        }
+
+        var order = int.MaxValue;
+        for (var start = 0; start + spec.Span <= count; start++)
+        {
+            if (!LaneSpanAvailable(tracks, start, spec.Span)
+                || Math.Abs(SpanExtent(axis.Positions, axis.Sizes, start, spec.Span) - normal) > 1e-6)
+            {
+                continue;
+            }
+            var y = LaneSpace(slots, start, spec.Span, outer, gap);
+            if (y > minimum + tolerance)
+            {
+                continue;
+            }
+            var trackOrder = reverse ? count - (start + spec.Span) : start;
+            if (trackOrder < order)
+            {
+                order = trackOrder;
+                chosenTrack = start;
+                chosenStart = y;
+            }
+        }
+        return chosenTrack >= 0;
+    }
+
+    private static bool LaneSpanAvailable(TrackDef[]? tracks, int start, int span)
+    {
+        if (tracks is null)
+        {
+            return true;
+        }
+        for (var t = start; t < start + span; t++)
+        {
+            if (tracks[t].Collapsed)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double LaneSpace(List<LaneSlot>?[] slots, int start, int span, double outer, double gap)
+    {
+        var y = 0d;
+        while (true)
+        {
+            var moved = false;
+            for (var t = start; t < start + span; t++)
+            {
+                var next = LaneGap(slots[t], y, outer, gap);
+                if (next > y)
+                {
+                    y = next;
+                    moved = true;
+                }
+            }
+            if (!moved)
+            {
+                return y;
+            }
+        }
+    }
+
+    private static double LaneGap(List<LaneSlot>? slots, double y, double outer, double gap)
+    {
+        if (slots is null || slots.Count == 0)
+        {
+            return y;
+        }
+        var low = 0d;
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var high = slots[i].Start - gap - outer;
+            if (high >= low && y <= high)
+            {
+                return Math.Max(y, low);
+            }
+            low = slots[i].End + gap;
+        }
+        return Math.Max(y, low);
+    }
+
+    private static void AddLaneSlot(List<LaneSlot>?[] slots, int start, int span, double itemStart, double end, int item)
+    {
+        for (var t = start; t < start + span; t++)
+        {
+            var list = slots[t] ??= [];
+            var index = list.Count;
+            while (index > 0 && list[index - 1].Start > itemStart)
+            {
+                index--;
+            }
+            list.Insert(index, new LaneSlot(itemStart, end, item));
+        }
     }
 
     private double LaneTolerance(ComputedStyle style, double trackSpace)

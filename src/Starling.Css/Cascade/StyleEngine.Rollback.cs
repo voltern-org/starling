@@ -26,7 +26,7 @@ public sealed partial class StyleEngine
         var scratch = MatchScratch.Rent();
         try
         {
-            GatherEarlierOrigins(element, pseudo, scratch);
+            GatherEarlierOrigins(element, pseudo, style, scratch);
             var mode = (style.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
             var direction = (style.Get(PropertyId.Direction) as CssKeyword)?.Name ?? "ltr";
             MergeLogicalIntoPhysical(scratch.Candidates, LogicalToPhysical(mode, direction));
@@ -49,7 +49,7 @@ public sealed partial class StyleEngine
         var scratch = MatchScratch.Rent();
         try
         {
-            GatherEarlierOrigins(element, null, scratch);
+            GatherEarlierOrigins(element, null, null, scratch);
             return scratch.CustomCandidates.TryGetValue(name, out var candidates)
                 ? WinningCustomDeclaration(candidates)
                 : UnsetTokens;
@@ -74,12 +74,12 @@ public sealed partial class StyleEngine
         return best?.Value ?? UnsetTokens;
     }
 
-    private void GatherEarlierOrigins(Element element, PseudoElement? pseudo, MatchScratch scratch)
+    private void GatherEarlierOrigins(Element element, PseudoElement? pseudo, ComputedStyle? elementStyle, MatchScratch scratch)
     {
         var context = InteractionContext ?? SelectorMatchContext.Default;
         if (pseudo is { } target)
         {
-            context = PseudoContext(context, target, null);
+            context = PseudoContext(context, target, null, elementStyle);
         }
         context = context.WithShadowHost((element.GetRootNode(default) as ShadowRoot)?.Host);
         var matched = MatchedStyleKey.Rent();

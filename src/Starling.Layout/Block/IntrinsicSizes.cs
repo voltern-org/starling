@@ -253,36 +253,11 @@ internal static class IntrinsicSizes
     }
 
     /// <summary>True when <paramref name="box"/> has layout containment
-    /// (<c>contain: layout | content | strict</c>), so it has no baseline
-    /// for alignment (css-contain-2 §3.3).</summary>
+    /// (<c>contain: layout | content | strict</c> or <c>content-visibility:
+    /// auto | hidden</c>), so it has no baseline for alignment
+    /// (css-contain-2 §3.3, §4).</summary>
     internal static bool HasLayoutContainment(Box.Box box)
-    {
-        if (box.SkipsContents(box.Style))
-        {
-            return true;
-        }
-
-        if (!ContainmentApplies(box))
-        {
-            return false;
-        }
-
-        var value = box.Style!.Get(PropertyId.Contain);
-        if (value is CssValueList list)
-        {
-            foreach (var item in list.Values)
-            {
-                if (item is CssKeyword { Name: "layout" })
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        return value is CssKeyword { Name: "layout" or "content" or "strict" };
-    }
+        => box.Style is { } style && box.HasLayoutContainment(style);
 
     /// <summary>True when <paramref name="box"/> has size containment in both
     /// axes, so its block size is computed as if it had no content.</summary>
@@ -423,7 +398,8 @@ internal static class IntrinsicSizes
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
                 case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength or CssNumber { Value: 0 }
-                    or CssCalcSize { SizingBasis: not CssKeyword { Name: "auto" or "stretch" } }:
+                    or CssCalcSize { SizingBasis: not CssKeyword { Name: "auto" or "stretch" } }
+                    or CssFunctionValue { Name: "stretch", Arguments: [CssLength or CssNumber] }:
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
                 case BlockBox bb when !inInline:

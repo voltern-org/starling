@@ -8,7 +8,7 @@ using Starling.Css.Values;
 
 namespace Starling.Layout.Inline;
 
-internal enum CharacterWrapping { Normal = 0, KeepAll, BreakAll, Anywhere }
+internal enum CharacterWrapping { Normal = 0, KeepAll, BreakAll, Anywhere, NormalLoose, KeepAllLoose }
 
 /// <summary>
 /// Soft wrap opportunities inside a run of non-space text (CSS Text 3 §5.1,
@@ -20,13 +20,20 @@ internal enum CharacterWrapping { Normal = 0, KeepAll, BreakAll, Anywhere }
 internal static class LineBreakRules
 {
     public static CharacterWrapping CharacterWrappingFor(ComputedStyle? style)
-        => style?.Get(PropertyId.LineBreak) is CssKeyword { Name: "anywhere" } ? CharacterWrapping.Anywhere
-            : style?.Get(PropertyId.WordBreak) switch
-            {
-                CssKeyword { Name: "break-all" } => CharacterWrapping.BreakAll,
-                CssKeyword { Name: "keep-all" } => CharacterWrapping.KeepAll,
-                _ => CharacterWrapping.Normal,
-            };
+    {
+        if (style?.Get(PropertyId.LineBreak) is CssKeyword { Name: "anywhere" })
+        {
+            return CharacterWrapping.Anywhere;
+        }
+
+        var loose = style?.Get(PropertyId.LineBreak) is CssKeyword { Name: "loose" };
+        return style?.Get(PropertyId.WordBreak) switch
+        {
+            CssKeyword { Name: "break-all" } => CharacterWrapping.BreakAll,
+            CssKeyword { Name: "keep-all" } => loose ? CharacterWrapping.KeepAllLoose : CharacterWrapping.KeepAll,
+            _ => loose ? CharacterWrapping.NormalLoose : CharacterWrapping.Normal,
+        };
+    }
 
     // CSS Text 3 §§5.2–5.3: anywhere permits all typographic unit boundaries.
     // Break-all treats alphabetic and numeric units like ideographs while
@@ -38,7 +45,7 @@ internal static class LineBreakRules
     private static BreakClass AsIdeographic(int codePoint)
     {
         var kind = Classify(codePoint);
-        return kind == BreakClass.Alphabetic ? BreakClass.Ideographic : kind;
+        return kind is BreakClass.Alphabetic or BreakClass.ConditionalStarter ? BreakClass.Ideographic : kind;
     }
 
     /// <summary>
@@ -68,12 +75,13 @@ internal static class LineBreakRules
 
     /// <summary>
     /// True when a soft wrap is allowed between <c>text[index - 1]</c> and
-    /// <c>text[index]</c> because one side is East Asian. With
-    /// <paramref name="keepAll"/> (<c>word-break: keep-all</c>, CSS Text 3 §5.2)
+    /// <c>text[index]</c>. With <c>word-break: keep-all</c> (CSS Text 3 §5.2)
     /// breaks between two letters or ideographs are suppressed, but breaks next
-    /// to punctuation remain. Never splits a surrogate pair.
+    /// to punctuation remain. With <c>line-break: loose</c>
+    /// (CSS Text 3 §5.3) a conditional Japanese starter may begin a line.
+    /// Never splits a surrogate pair.
     /// </summary>
-    public static bool IsEastAsianBreak(ReadOnlySpan<char> text, int index, bool keepAll)
+    public static bool IsBreakBetweenCharacters(ReadOnlySpan<char> text, int index, CharacterWrapping wrapping)
     {
         if (index <= 0 || index >= text.Length)
         {
@@ -83,9 +91,10 @@ internal static class LineBreakRules
         var next = text[index];
         var previous = text[index - 1];
 
-        // Every break this rule set allows has an East Asian character on one
-        // side, and all of them are at or above U+1100.
-        if (next < FirstEastAsian && previous < FirstEastAsian)
+        // An ASCII pair has no break of its own unless one side is the
+        // break-after vertical line. This keeps the common Latin case out of
+        // the range searches.
+        if (next < 0x80 && previous < 0x80 && next != '|' && previous != '|')
         {
             return false;
         }
@@ -99,13 +108,29 @@ internal static class LineBreakRules
         var afterCodePoint = CodePointStartingAt(text, index);
 
         // Small kana and the prolonged sound mark are letters too, although
-        // their break class is WideNoStart.
-        if (keepAll && IsLetterOrDigit(beforeCodePoint) && IsLetterOrDigit(afterCodePoint))
+        // their break class is a conditional starter.
+        if (wrapping is CharacterWrapping.KeepAll or CharacterWrapping.KeepAllLoose
+            && IsLetterOrDigit(beforeCodePoint) && IsLetterOrDigit(afterCodePoint))
         {
             return false;
         }
 
-        return IsBreakBetween(Classify(beforeCodePoint), Classify(afterCodePoint));
+        var before = Classify(beforeCodePoint);
+        var after = Classify(afterCodePoint);
+        if (wrapping is CharacterWrapping.NormalLoose or CharacterWrapping.KeepAllLoose)
+        {
+            if (before == BreakClass.ConditionalStarter)
+            {
+                before = BreakClass.Ideographic;
+            }
+
+            if (after == BreakClass.ConditionalStarter)
+            {
+                after = BreakClass.Ideographic;
+            }
+        }
+
+        return IsBreakBetween(before, after);
     }
 
     /// <summary>
@@ -146,19 +171,21 @@ internal static class LineBreakRules
         var text = joined[..(beforeTail.Length + afterHead.Length)];
 
         return IsBreakAfterHyphen(text, beforeTail.Length)
-            || IsEastAsianBreak(text, beforeTail.Length, wrapping == CharacterWrapping.KeepAll);
+            || IsBreakBetweenCharacters(text, beforeTail.Length, wrapping);
     }
 
     /// <summary>
     /// The pair rules. A break is never allowed before a character that may
-    /// not start a line (LB13, LB21 with CJ resolved to NS per LB1) or
-    /// after one that may not end a line (LB14). Otherwise it is allowed when
-    /// an ideograph or a wide punctuation mark is on the side that permits it
-    /// (LB31); narrow pairs such as "a,b" or "f(x)" keep their behavior.
+    /// not start a line (LB7, LB13, LB21 with an unresolved CJ treated as NS)
+    /// or after one that may not end a line (LB14). Otherwise it is allowed
+    /// after an ideograph, a break-after character or a zero width space, or
+    /// before an ideograph or opening punctuation (LB31); narrow pairs such as
+    /// "a,b" or "f(x)" keep their behavior.
     /// </summary>
     private static bool IsBreakBetween(BreakClass before, BreakClass after)
     {
-        if (after is BreakClass.Unclassified or BreakClass.NoStart or BreakClass.WideNoStart)
+        if (after is BreakClass.Unclassified or BreakClass.NoStart or BreakClass.WideNoStart
+            or BreakClass.ConditionalStarter or BreakClass.BreakAfter or BreakClass.ZeroWidth)
         {
             return false;
         }
@@ -168,7 +195,8 @@ internal static class LineBreakRules
             return false;
         }
 
-        return before is BreakClass.Ideographic or BreakClass.WideNoStart
+        return before is BreakClass.Ideographic or BreakClass.WideNoStart or BreakClass.ConditionalStarter
+                or BreakClass.BreakAfter or BreakClass.ZeroWidth
             || after is BreakClass.Ideographic or BreakClass.WideOpening;
     }
 
@@ -202,9 +230,19 @@ internal static class LineBreakRules
 
     private static BreakClass Classify(int codePoint)
     {
-        if (codePoint >= FirstEastAsian && FindRange(codePoint) is { } range)
+        if (codePoint >= FirstConditionalStarter && FindRange(ConditionalStarterRanges, codePoint) is not null)
+        {
+            return BreakClass.ConditionalStarter;
+        }
+
+        if (codePoint >= FirstEastAsian && FindRange(Ranges, codePoint) is { } range)
         {
             return range.Class;
+        }
+
+        if (FindRange(ExtraRanges, codePoint) is { } extra)
+        {
+            return extra.Class;
         }
 
         switch (codePoint)
@@ -213,6 +251,10 @@ internal static class LineBreakRules
                 return BreakClass.NoStart;
             case '(' or '[' or '{':
                 return BreakClass.Opening;
+            case '|':
+                return BreakClass.BreakAfter;
+            case '\u200B':
+                return BreakClass.ZeroWidth;
         }
 
         return IsLetterOrDigit(codePoint)
@@ -220,14 +262,14 @@ internal static class LineBreakRules
             : BreakClass.Unclassified;
     }
 
-    private static Range? FindRange(int codePoint)
+    private static Range? FindRange(Range[] ranges, int codePoint)
     {
         var low = 0;
-        var high = Ranges.Length - 1;
+        var high = ranges.Length - 1;
         while (low <= high)
         {
             var mid = (low + high) >>> 1;
-            var range = Ranges[mid];
+            var range = ranges[mid];
             if (codePoint < range.First)
             {
                 high = mid - 1;
@@ -246,6 +288,8 @@ internal static class LineBreakRules
     }
 
     private const int FirstEastAsian = 0x1100;
+
+    private const int FirstConditionalStarter = 0x3041;
 
     /// <summary>The UAX #14 classes this subset tells apart.</summary>
     private enum BreakClass : byte
@@ -270,6 +314,15 @@ internal static class LineBreakRules
 
         /// <summary>East Asian OP, which may not end a line.</summary>
         WideOpening,
+
+        /// <summary>Small kana and the prolonged sound mark can start a line in loose mode.</summary>
+        ConditionalStarter,
+
+        /// <summary>BA: a break is allowed after it and not before it (LB21).</summary>
+        BreakAfter,
+
+        /// <summary>ZW: a zero width space allows a break after it (LB8).</summary>
+        ZeroWidth,
     }
 
     private readonly record struct Range(int First, int Last, BreakClass Class);
@@ -460,5 +513,220 @@ internal static class LineBreakRules
         new(0x1B170, 0x1B2FB, BreakClass.Ideographic),
         new(0x20000, 0x2FFFD, BreakClass.Ideographic),
         new(0x30000, 0x3FFFD, BreakClass.Ideographic),
+    ];
+
+    // Line_Break values of Unicode 17.0 for the CJ class. Checked before the
+    // East Asian ranges, which resolve these code points to WideNoStart.
+    private static readonly Range[] ConditionalStarterRanges =
+    [
+        new(0x3041, 0x3041, BreakClass.ConditionalStarter),
+        new(0x3043, 0x3043, BreakClass.ConditionalStarter),
+        new(0x3045, 0x3045, BreakClass.ConditionalStarter),
+        new(0x3047, 0x3047, BreakClass.ConditionalStarter),
+        new(0x3049, 0x3049, BreakClass.ConditionalStarter),
+        new(0x3063, 0x3063, BreakClass.ConditionalStarter),
+        new(0x3083, 0x3083, BreakClass.ConditionalStarter),
+        new(0x3085, 0x3085, BreakClass.ConditionalStarter),
+        new(0x3087, 0x3087, BreakClass.ConditionalStarter),
+        new(0x308E, 0x308E, BreakClass.ConditionalStarter),
+        new(0x3095, 0x3096, BreakClass.ConditionalStarter),
+        new(0x30A1, 0x30A1, BreakClass.ConditionalStarter),
+        new(0x30A3, 0x30A3, BreakClass.ConditionalStarter),
+        new(0x30A5, 0x30A5, BreakClass.ConditionalStarter),
+        new(0x30A7, 0x30A7, BreakClass.ConditionalStarter),
+        new(0x30A9, 0x30A9, BreakClass.ConditionalStarter),
+        new(0x30C3, 0x30C3, BreakClass.ConditionalStarter),
+        new(0x30E3, 0x30E3, BreakClass.ConditionalStarter),
+        new(0x30E5, 0x30E5, BreakClass.ConditionalStarter),
+        new(0x30E7, 0x30E7, BreakClass.ConditionalStarter),
+        new(0x30EE, 0x30EE, BreakClass.ConditionalStarter),
+        new(0x30F5, 0x30F6, BreakClass.ConditionalStarter),
+        new(0x30FC, 0x30FC, BreakClass.ConditionalStarter),
+        new(0x31F0, 0x31FF, BreakClass.ConditionalStarter),
+        new(0xFF67, 0xFF70, BreakClass.ConditionalStarter),
+        new(0x1B132, 0x1B132, BreakClass.ConditionalStarter),
+        new(0x1B150, 0x1B152, BreakClass.ConditionalStarter),
+        new(0x1B155, 0x1B155, BreakClass.ConditionalStarter),
+        new(0x1B164, 0x1B167, BreakClass.ConditionalStarter),
+    ];
+
+    // Line_Break values of Unicode 17.0 for the BA, HH and OP classes outside
+    // the East Asian ranges above, which take precedence where the two tables
+    // overlap. HH breaks like BA under LB12a and LB21. U+002D, U+0028, U+005B,
+    // U+007B, U+007C, U+00AD, U+200B and U+0009 are handled by Classify or the
+    // tokenizer.
+    private static readonly Range[] ExtraRanges =
+    [
+        new(0x00A1, 0x00A1, BreakClass.Opening),
+        new(0x00BF, 0x00BF, BreakClass.Opening),
+        new(0x058A, 0x058A, BreakClass.BreakAfter),
+        new(0x05BE, 0x05BE, BreakClass.BreakAfter),
+        new(0x0964, 0x0965, BreakClass.BreakAfter),
+        new(0x0E5A, 0x0E5B, BreakClass.BreakAfter),
+        new(0x0F0B, 0x0F0B, BreakClass.BreakAfter),
+        new(0x0F34, 0x0F34, BreakClass.BreakAfter),
+        new(0x0F3A, 0x0F3A, BreakClass.Opening),
+        new(0x0F3C, 0x0F3C, BreakClass.Opening),
+        new(0x0F7F, 0x0F7F, BreakClass.BreakAfter),
+        new(0x0F85, 0x0F85, BreakClass.BreakAfter),
+        new(0x0FBE, 0x0FBF, BreakClass.BreakAfter),
+        new(0x0FD2, 0x0FD2, BreakClass.BreakAfter),
+        new(0x104A, 0x104B, BreakClass.BreakAfter),
+        new(0x1361, 0x1361, BreakClass.BreakAfter),
+        new(0x1400, 0x1400, BreakClass.BreakAfter),
+        new(0x1680, 0x1680, BreakClass.BreakAfter),
+        new(0x169B, 0x169B, BreakClass.Opening),
+        new(0x16EB, 0x16ED, BreakClass.BreakAfter),
+        new(0x1735, 0x1736, BreakClass.BreakAfter),
+        new(0x17D4, 0x17D5, BreakClass.BreakAfter),
+        new(0x17D8, 0x17D8, BreakClass.BreakAfter),
+        new(0x17DA, 0x17DA, BreakClass.BreakAfter),
+        new(0x1804, 0x1805, BreakClass.BreakAfter),
+        new(0x1B4E, 0x1B4F, BreakClass.BreakAfter),
+        new(0x1B5A, 0x1B5B, BreakClass.BreakAfter),
+        new(0x1B5D, 0x1B60, BreakClass.BreakAfter),
+        new(0x1B7D, 0x1B7F, BreakClass.BreakAfter),
+        new(0x1C3B, 0x1C3F, BreakClass.BreakAfter),
+        new(0x1C7E, 0x1C7F, BreakClass.BreakAfter),
+        new(0x2000, 0x2006, BreakClass.BreakAfter),
+        new(0x2008, 0x200A, BreakClass.BreakAfter),
+        new(0x2010, 0x2010, BreakClass.BreakAfter),
+        new(0x2012, 0x2013, BreakClass.BreakAfter),
+        new(0x201A, 0x201A, BreakClass.Opening),
+        new(0x201E, 0x201E, BreakClass.Opening),
+        new(0x2027, 0x2027, BreakClass.BreakAfter),
+        new(0x2045, 0x2045, BreakClass.Opening),
+        new(0x2056, 0x2056, BreakClass.BreakAfter),
+        new(0x2058, 0x205B, BreakClass.BreakAfter),
+        new(0x205D, 0x205F, BreakClass.BreakAfter),
+        new(0x207D, 0x207D, BreakClass.Opening),
+        new(0x208D, 0x208D, BreakClass.Opening),
+        new(0x2308, 0x2308, BreakClass.Opening),
+        new(0x230A, 0x230A, BreakClass.Opening),
+        new(0x2329, 0x2329, BreakClass.Opening),
+        new(0x2768, 0x2768, BreakClass.Opening),
+        new(0x276A, 0x276A, BreakClass.Opening),
+        new(0x276C, 0x276C, BreakClass.Opening),
+        new(0x276E, 0x276E, BreakClass.Opening),
+        new(0x2770, 0x2770, BreakClass.Opening),
+        new(0x2772, 0x2772, BreakClass.Opening),
+        new(0x2774, 0x2774, BreakClass.Opening),
+        new(0x27C5, 0x27C5, BreakClass.Opening),
+        new(0x27E6, 0x27E6, BreakClass.Opening),
+        new(0x27E8, 0x27E8, BreakClass.Opening),
+        new(0x27EA, 0x27EA, BreakClass.Opening),
+        new(0x27EC, 0x27EC, BreakClass.Opening),
+        new(0x27EE, 0x27EE, BreakClass.Opening),
+        new(0x2800, 0x2800, BreakClass.BreakAfter),
+        new(0x2983, 0x2983, BreakClass.Opening),
+        new(0x2985, 0x2985, BreakClass.Opening),
+        new(0x2987, 0x2987, BreakClass.Opening),
+        new(0x2989, 0x2989, BreakClass.Opening),
+        new(0x298B, 0x298B, BreakClass.Opening),
+        new(0x298D, 0x298D, BreakClass.Opening),
+        new(0x298F, 0x298F, BreakClass.Opening),
+        new(0x2991, 0x2991, BreakClass.Opening),
+        new(0x2993, 0x2993, BreakClass.Opening),
+        new(0x2995, 0x2995, BreakClass.Opening),
+        new(0x2997, 0x2997, BreakClass.Opening),
+        new(0x29D8, 0x29D8, BreakClass.Opening),
+        new(0x29DA, 0x29DA, BreakClass.Opening),
+        new(0x29FC, 0x29FC, BreakClass.Opening),
+        new(0x2CFA, 0x2CFC, BreakClass.BreakAfter),
+        new(0x2CFF, 0x2CFF, BreakClass.BreakAfter),
+        new(0x2D70, 0x2D70, BreakClass.BreakAfter),
+        new(0x2E0E, 0x2E15, BreakClass.BreakAfter),
+        new(0x2E17, 0x2E17, BreakClass.BreakAfter),
+        new(0x2E18, 0x2E18, BreakClass.Opening),
+        new(0x2E19, 0x2E19, BreakClass.BreakAfter),
+        new(0x2E22, 0x2E22, BreakClass.Opening),
+        new(0x2E24, 0x2E24, BreakClass.Opening),
+        new(0x2E26, 0x2E26, BreakClass.Opening),
+        new(0x2E28, 0x2E28, BreakClass.Opening),
+        new(0x2E2A, 0x2E2D, BreakClass.BreakAfter),
+        new(0x2E30, 0x2E31, BreakClass.BreakAfter),
+        new(0x2E33, 0x2E34, BreakClass.BreakAfter),
+        new(0x2E3C, 0x2E3E, BreakClass.BreakAfter),
+        new(0x2E40, 0x2E40, BreakClass.BreakAfter),
+        new(0x2E41, 0x2E41, BreakClass.BreakAfter),
+        new(0x2E42, 0x2E42, BreakClass.Opening),
+        new(0x2E43, 0x2E4A, BreakClass.BreakAfter),
+        new(0x2E4C, 0x2E4C, BreakClass.BreakAfter),
+        new(0x2E4E, 0x2E4F, BreakClass.BreakAfter),
+        new(0x2E55, 0x2E55, BreakClass.Opening),
+        new(0x2E57, 0x2E57, BreakClass.Opening),
+        new(0x2E59, 0x2E59, BreakClass.Opening),
+        new(0x2E5B, 0x2E5B, BreakClass.Opening),
+        new(0x2E5D, 0x2E5D, BreakClass.BreakAfter),
+        new(0xA4FE, 0xA4FF, BreakClass.BreakAfter),
+        new(0xA60D, 0xA60D, BreakClass.BreakAfter),
+        new(0xA60F, 0xA60F, BreakClass.BreakAfter),
+        new(0xA6F3, 0xA6F7, BreakClass.BreakAfter),
+        new(0xA8CE, 0xA8CF, BreakClass.BreakAfter),
+        new(0xA92E, 0xA92F, BreakClass.BreakAfter),
+        new(0xA9C7, 0xA9C9, BreakClass.BreakAfter),
+        new(0xA9CF, 0xA9CF, BreakClass.BreakAfter),
+        new(0xAA40, 0xAA42, BreakClass.BreakAfter),
+        new(0xAA44, 0xAA4B, BreakClass.BreakAfter),
+        new(0xAA5D, 0xAA5F, BreakClass.BreakAfter),
+        new(0xAAF0, 0xAAF1, BreakClass.BreakAfter),
+        new(0xABEB, 0xABEB, BreakClass.BreakAfter),
+        new(0xFD3F, 0xFD3F, BreakClass.Opening),
+        new(0x10100, 0x10102, BreakClass.BreakAfter),
+        new(0x1039F, 0x1039F, BreakClass.BreakAfter),
+        new(0x103D0, 0x103D0, BreakClass.BreakAfter),
+        new(0x10857, 0x10857, BreakClass.BreakAfter),
+        new(0x1091F, 0x1091F, BreakClass.BreakAfter),
+        new(0x10A50, 0x10A57, BreakClass.BreakAfter),
+        new(0x10AF0, 0x10AF5, BreakClass.BreakAfter),
+        new(0x10B39, 0x10B3F, BreakClass.BreakAfter),
+        new(0x10D6E, 0x10D6E, BreakClass.BreakAfter),
+        new(0x10EAD, 0x10EAD, BreakClass.BreakAfter),
+        new(0x10ED0, 0x10ED0, BreakClass.BreakAfter),
+        new(0x11047, 0x11048, BreakClass.BreakAfter),
+        new(0x110BE, 0x110C1, BreakClass.BreakAfter),
+        new(0x11140, 0x11143, BreakClass.BreakAfter),
+        new(0x111C5, 0x111C6, BreakClass.BreakAfter),
+        new(0x111C8, 0x111C8, BreakClass.BreakAfter),
+        new(0x111DD, 0x111DF, BreakClass.BreakAfter),
+        new(0x11238, 0x11239, BreakClass.BreakAfter),
+        new(0x1123B, 0x1123C, BreakClass.BreakAfter),
+        new(0x112A9, 0x112A9, BreakClass.BreakAfter),
+        new(0x1133D, 0x1133D, BreakClass.BreakAfter),
+        new(0x1135D, 0x1135D, BreakClass.BreakAfter),
+        new(0x1144B, 0x1144E, BreakClass.BreakAfter),
+        new(0x1145A, 0x1145B, BreakClass.BreakAfter),
+        new(0x115C2, 0x115C3, BreakClass.BreakAfter),
+        new(0x115C9, 0x115D7, BreakClass.BreakAfter),
+        new(0x11641, 0x11642, BreakClass.BreakAfter),
+        new(0x1173C, 0x1173E, BreakClass.BreakAfter),
+        new(0x11944, 0x11946, BreakClass.BreakAfter),
+        new(0x11A41, 0x11A44, BreakClass.BreakAfter),
+        new(0x11A9A, 0x11A9C, BreakClass.BreakAfter),
+        new(0x11AA1, 0x11AA2, BreakClass.BreakAfter),
+        new(0x11C41, 0x11C45, BreakClass.BreakAfter),
+        new(0x11EF2, 0x11EF2, BreakClass.BreakAfter),
+        new(0x11EF7, 0x11EF8, BreakClass.BreakAfter),
+        new(0x11F43, 0x11F44, BreakClass.BreakAfter),
+        new(0x11FFF, 0x11FFF, BreakClass.BreakAfter),
+        new(0x12470, 0x12474, BreakClass.BreakAfter),
+        new(0x13258, 0x1325A, BreakClass.Opening),
+        new(0x13286, 0x13286, BreakClass.Opening),
+        new(0x13288, 0x13288, BreakClass.Opening),
+        new(0x13379, 0x13379, BreakClass.Opening),
+        new(0x1342F, 0x1342F, BreakClass.Opening),
+        new(0x13437, 0x13437, BreakClass.Opening),
+        new(0x1343C, 0x1343C, BreakClass.Opening),
+        new(0x1343E, 0x1343E, BreakClass.Opening),
+        new(0x145CE, 0x145CE, BreakClass.Opening),
+        new(0x16A6E, 0x16A6F, BreakClass.BreakAfter),
+        new(0x16AF5, 0x16AF5, BreakClass.BreakAfter),
+        new(0x16B37, 0x16B39, BreakClass.BreakAfter),
+        new(0x16B44, 0x16B44, BreakClass.BreakAfter),
+        new(0x16D6E, 0x16D6F, BreakClass.BreakAfter),
+        new(0x16E97, 0x16E98, BreakClass.BreakAfter),
+        new(0x1BC9F, 0x1BC9F, BreakClass.BreakAfter),
+        new(0x1DA87, 0x1DA8A, BreakClass.BreakAfter),
+        new(0x1E95E, 0x1E95F, BreakClass.Opening),
     ];
 }

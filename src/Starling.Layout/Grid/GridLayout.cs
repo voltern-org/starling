@@ -418,7 +418,11 @@ internal sealed partial class GridLayout
             TrackContributions? contributions = null;
             if (n != 0 && HasIntrinsicTrack(colTracks, 0, numCols))
             {
-                contributions = new TrackContributions(true, numCols, NeedIntrinsicMinima(colTracks, availableWidth));
+                contributions = new TrackContributions(true, numCols, NeedIntrinsicMinima(colTracks, availableWidth))
+                {
+                    Tracks = colTracks,
+                    Gap = columnGap,
+                };
                 CollectColumns(contributions);
             }
             colSizes = SizeTracks(colTracks, contributions, availableWidth, columnGap, stretchCols,
@@ -485,8 +489,12 @@ internal sealed partial class GridLayout
             {
                 // A replaced item, text input or slider has no soft wrap opportunity.
                 // Its fit-content size cannot fall below its intrinsic width.
-                inline[i] = item is ImageBox || Inline.InlineLayout.IsTextEntryInput(item.Element) || Inline.InlineLayout.IsRangeInput(item.Element)
-                    ? maxContentW[i] : Math.Min(maxContentW[i], availInline);
+                inline[i] = maxContentW[i];
+                if (availInline < inline[i] && item is not ImageBox && !Inline.InlineLayout.IsTextEntryInput(item.Element)
+                    && !Inline.InlineLayout.IsRangeInput(item.Element))
+                {
+                    inline[i] = Math.Min(inline[i], Math.Max(availInline, _block.MinContentWidth(item)));
+                }
                 effJ[i] = NonStretch(jAlign[i]);
             }
 
@@ -573,7 +581,11 @@ internal sealed partial class GridLayout
         TrackContributions? rowContrib = collect;
         if (rowContrib is null && subgrid.Rows is null && !emptyRows && n != 0 && HasIntrinsicTrack(rowTracks, 0, numRows))
         {
-            rowContrib = new TrackContributions(false, numRows, NeedIntrinsicMinima(rowTracks, explicitHeight));
+            rowContrib = new TrackContributions(false, numRows, NeedIntrinsicMinima(rowTracks, explicitHeight))
+            {
+                Tracks = rowTracks,
+                Gap = rowGap,
+            };
         }
         if (rowContrib is not null)
         {
@@ -614,6 +626,10 @@ internal sealed partial class GridLayout
                 TrackPositions(rowSizes, rowTracks, rowGap, out var intrinsicHeight);
                 explicitHeight = intrinsicHeight;
                 rowGap = ResolveGap(style, verticalGap, intrinsicHeight);
+                if (rowContrib is not null)
+                {
+                    rowContrib.Gap = rowGap;
+                }
                 foreach (ref var track in rowTracks.AsSpan())
                 {
                     if (!track.Collapsed && track.DeferredSize is { } value)
@@ -698,6 +714,7 @@ internal sealed partial class GridLayout
         {
             breaks.Starts.Clear();
             breaks.Items.Clear();
+            breaks.Boundaries.Clear();
             if (rowGap == 0 && rowY.Length > 1)
             {
                 RecordColumnBreaks(breaks, rowY, items, placements);
@@ -899,19 +916,38 @@ internal sealed partial class GridLayout
     // CSS Grid 2 §12: break between rows while keeping spanning items intact.
     private static void RecordColumnBreaks(ColumnRows breaks, double[] rowY, List<Box.Box> items, ItemPlacement[] placements)
     {
-        var lastSpannedRow = new int[rowY.Length];
-        foreach (var cell in placements)
+        var rowCount = rowY.Length;
+        var lastSpannedRow = new int[rowCount];
+        var rowBefore = new ColumnLayout.Break[rowCount];
+        var rowAfter = new ColumnLayout.Break[rowCount];
+        for (var i = 0; i < items.Count; i++)
         {
-            lastSpannedRow[cell.Row] = Math.Max(lastSpannedRow[cell.Row], cell.Row + cell.RowSpan - 1);
+            var cell = placements[i];
+            var lastRow = Math.Min(rowCount - 1, cell.Row + cell.RowSpan - 1);
+            lastSpannedRow[cell.Row] = Math.Max(lastSpannedRow[cell.Row], lastRow);
+            var before = BlockFragmentation.OuterBreak(items[i], PropertyId.BreakBefore);
+            if (before > rowBefore[cell.Row])
+            {
+                rowBefore[cell.Row] = before;
+            }
+
+            var after = BlockFragmentation.OuterBreak(items[i], PropertyId.BreakAfter);
+            if (after > rowAfter[lastRow])
+            {
+                rowAfter[lastRow] = after;
+            }
         }
 
-        var groups = new int[rowY.Length];
+        var groups = new int[rowCount];
         var through = -1;
-        for (var row = 0; row < rowY.Length; row++)
+        for (var row = 0; row < rowCount; row++)
         {
             if (row > through)
             {
                 breaks.Starts.Add(rowY[row]);
+                var boundary = row == 0 ? rowBefore[row]
+                    : rowAfter[row - 1] > rowBefore[row] ? rowAfter[row - 1] : rowBefore[row];
+                breaks.Boundaries.Add(boundary);
             }
 
             groups[row] = breaks.Starts.Count - 1;
@@ -2249,9 +2285,15 @@ internal sealed partial class GridLayout
             result.Add(spec, max + outside, max + outside);
             return;
         }
-        var min = result.NeedMinima && !orthogonal ? MinimumContentWidth(item, width, max) : max;
+        // Grid 2 §12.5: fit-content contributes its min-content size even
+        // when the track's fixed maximum is smaller.
+        var automatic = !width.HasValue && preferred is not (CssKeyword { Name: "fit-content" } or CssFunctionValue { Name: "fit-content" })
+            && item.Style?.Get(PropertyId.MinWidth) is CssKeyword { Name: "auto" };
+        var limit = automatic ? result.AutomaticMinimumLimit(spec, outside) : double.PositiveInfinity;
+        var min = !orthogonal && (result.NeedMinima || limit < max)
+            ? MinimumContentWidth(item, width, max, limit)
+            : max;
         var content = min;
-        var automatic = !width.HasValue && item.Style?.Get(PropertyId.MinWidth) is CssKeyword { Name: "auto" };
         if (min < max && item is not ImageBox && !Inline.InlineLayout.IsTextEntryInput(item.Element)
             && (!automatic || item.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: "auto" or "scroll" or "hidden" }))
         {
@@ -2272,8 +2314,9 @@ internal sealed partial class GridLayout
         double outside, double? orthogonalMin = null)
     {
         var content = !specified && orthogonalMin.HasValue ? _block.ClampHeight(item, orthogonalMin.Value, null) : height;
-        var min = MinimumContentHeight(item, content, specified);
         var automatic = !specified && item.Style?.Get(PropertyId.MinHeight) is CssKeyword { Name: "auto" };
+        var min = MinimumContentHeight(item, content, specified,
+            automatic ? result.AutomaticMinimumLimit(spec, outside) : double.PositiveInfinity);
         result.Add(spec, min + outside, height + outside, Math.Max(min, content) + outside, automatic ? outside : min + outside);
     }
 
@@ -2282,7 +2325,7 @@ internal sealed partial class GridLayout
     /// §6.6): a fixed height, a specified min-height, 0 for a scroll
     /// container, otherwise its content height.
     /// </summary>
-    private double MinimumContentHeight(Box.Box item, double contentHeight, bool explicitHeight)
+    private double MinimumContentHeight(Box.Box item, double contentHeight, bool explicitHeight, double automaticLimit)
     {
         var style = item.Style;
         if (explicitHeight || item.Kind == BoxKind.AnonymousBlock || style is null)
@@ -2297,7 +2340,8 @@ internal sealed partial class GridLayout
             return Math.Max(0, minHeight ?? 0);
         }
 
-        return style.Get(PropertyId.OverflowY) is CssKeyword { Name: "hidden" or "scroll" or "auto" } ? 0 : contentHeight;
+        return style.Get(PropertyId.OverflowY) is CssKeyword { Name: "hidden" or "scroll" or "auto" }
+            ? 0 : Math.Min(contentHeight, automaticLimit);
     }
 
     /// <summary>
@@ -2305,7 +2349,7 @@ internal sealed partial class GridLayout
     /// §6.6, §12.5.1): a fixed width, a specified min-width, 0 for a scroll
     /// container, otherwise its min-content width.
     /// </summary>
-    private double MinimumContentWidth(Box.Box item, double? fixedWidth, double maxContentWidth)
+    private double MinimumContentWidth(Box.Box item, double? fixedWidth, double maxContentWidth, double automaticLimit)
     {
         if (fixedWidth is { } fixedW)
         {
@@ -2320,6 +2364,12 @@ internal sealed partial class GridLayout
 
         if (style.Get(PropertyId.MinWidth) is not CssKeyword { Name: "auto" })
         {
+            if (_block.TryResolveIntrinsicWidth(style.Get(PropertyId.MinWidth), item,
+                maxContentWidth, IntrinsicSizes.ProbeWidth, out var intrinsicWidth))
+            {
+                return Math.Max(0, intrinsicWidth);
+            }
+
             // A percentage min-width is cyclic here and resolves against 0.
             var minWidth = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(style, PropertyId.MinWidth, null, _viewport), horizontal: true);
             return Math.Max(0, minWidth ?? 0);
@@ -2338,10 +2388,10 @@ internal sealed partial class GridLayout
             return style.Get(PropertyId.Width) is CssPercentage or CssCalc
                 || style.Get(PropertyId.MaxWidth) is CssPercentage or CssCalc
                 ? 0
-                : maxContentWidth;
+                : Math.Min(maxContentWidth, automaticLimit);
         }
 
-        return Math.Min(maxContentWidth, _block.MinContentWidth(item));
+        return Math.Min(Math.Min(maxContentWidth, _block.MinContentWidth(item)), automaticLimit);
     }
 
     /// <summary>

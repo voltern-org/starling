@@ -80,6 +80,13 @@ public static partial class Interpolator
             return CombineSpacing(from, to, progress) ?? Discrete(from, to, progress);
         }
 
+        if (from is CssFunctionValue { Name: "stretch", Arguments: [var fromSize] }
+            && to is CssFunctionValue { Name: "stretch", Arguments: [var toSize] } && IsSize(property)
+            && CombineDimension(fromSize, toSize, progress, signed: false) is { } marginSize)
+        {
+            return new CssFunctionValue("stretch", [marginSize]);
+        }
+
         if ((from is CssCalcSize || to is CssCalcSize) && IsSize(property))
         {
             return CombineSizes(from, to, progress) ?? Discrete(from, to, progress);
@@ -122,7 +129,12 @@ public static partial class Interpolator
             return from;
         }
 
-        if (IsDimension(property))
+        if (property is PropertyId.TextIndent or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines)
+        {
+            return CombineText(property, from, to, progress) ?? Discrete(from, to, progress);
+        }
+
+        if (IsDimension(property) || (property == PropertyId.TabSize && from is CssLength && to is CssLength))
         {
             // At the length endpoint, calc(0% + length) retains the percentage basis.
             return CombineDimension(from, to, progress, SignedDimension(property)) ?? Discrete(from, to, progress);
@@ -155,6 +167,33 @@ public static partial class Interpolator
         if (property == PropertyId.Transform)
         {
             return TransformInterpolation.InterpolateTransform(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
+        if (property == PropertyId.AspectRatio)
+        {
+            // CSS Values 4 §5.7.1: interpolate only matching, non-degenerate ratios.
+            if (PropertyRegistry.ExpandRatio(from) is not CssValueList a || PropertyRegistry.ExpandRatio(to) is not CssValueList b
+                || a.Values.Count != b.Values.Count
+                || LogRatio(a.Values) is not { } fromLog || LogRatio(b.Values) is not { } toLog)
+            {
+                return Discrete(from, to, progress);
+            }
+
+            var numerator = new CssNumber(Math.Exp(Lerp(fromLog, toLog, progress)));
+            return new CssValueList(a.Values.Count == 4
+                ? [a.Values[0], numerator, a.Values[^2], new CssNumber(1)]
+                : [numerator, a.Values[^2], new CssNumber(1)]);
+
+            static double? LogRatio(IReadOnlyList<CssValue> parts)
+                => parts is [.., CssNumber { Value: > 0 } x, CssKeyword { Name: "/" }, CssNumber { Value: > 0 } y]
+                    && double.IsFinite(x.Value) && double.IsFinite(y.Value)
+                    ? Math.Log(x.Value) - Math.Log(y.Value) : null;
+        }
+
+        // A mixed track keeps its percentage component even at the length endpoint.
+        if (property is PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows)
+        {
+            return InterpolateGridTracks(from, to, progress) ?? Discrete(from, to, progress);
         }
 
         if (progress == 0)
@@ -199,11 +238,6 @@ public static partial class Interpolator
                 : Discrete(from, to, progress);
         }
 
-        if (property is PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows)
-        {
-            return InterpolateGridTracks(from, to, progress) ?? Discrete(from, to, progress);
-        }
-
         if (IsIntrinsicSize(property))
         {
             return CombineIntrinsicSize(from, to, progress) ?? Discrete(from, to, progress);
@@ -220,7 +254,8 @@ public static partial class Interpolator
                 return new CssNumber(InterpolateNumber(property, f.Value, t.Value, progress));
 
             case CssPercentage f when to is CssPercentage t:
-                return new CssPercentage(Lerp(f.Value, t.Value, progress));
+                var percentage = Lerp(f.Value, t.Value, progress);
+                return new CssPercentage(property == PropertyId.TextSizeAdjust ? Math.Max(0, percentage) : percentage);
 
             case CssLength f when to is CssLength t:
                 // Same-unit fast path keeps the result in the source unit so
@@ -257,14 +292,16 @@ public static partial class Interpolator
     /// Combines <paramref name="value"/> with <paramref name="underlying"/> for
     /// the <c>add</c> composite operation (CSS Values 4 §5.2 "value addition").
     /// Numbers, percentages, absolute lengths, angles and colors add per
-    /// component. Transform lists concatenate. A pair that has no addition
-    /// returns <paramref name="value"/>, as the <c>replace</c> operation would.
+    /// component. Transform lists concatenate. Ratios keep the underlying value.
     /// </summary>
     public static CssValue Add(PropertyId property, CssValue underlying, CssValue value)
     {
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AddTransform(underlying, value),
+            PropertyId.TextIndent or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines =>
+                CombineText(property, underlying, value, null),
+            PropertyId.AspectRatio => underlying,
             _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
             PropertyId.BoxShadow => AddBoxShadows(underlying, value),
             _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
@@ -299,6 +336,9 @@ public static partial class Interpolator
         var combined = property switch
         {
             PropertyId.Transform => TransformInterpolation.AccumulateTransform(underlying, value),
+            PropertyId.TextIndent or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines =>
+                CombineText(property, underlying, value, null),
+            PropertyId.AspectRatio => underlying,
             _ when CssOpacity.AppliesTo(property) => Sum(CssOpacity.Number(underlying), CssOpacity.Number(value)),
             PropertyId.BoxShadow => CombineBoxShadows(underlying, value, null),
             _ when IsDimensionPair(property) => CombineDimensions(underlying, value, null, pair: true, signed: property == PropertyId.TextDecorationInset),
@@ -386,9 +426,10 @@ public static partial class Interpolator
     {
         PropertyId.FlexGrow or PropertyId.FlexShrink or PropertyId.Order or PropertyId.ZIndex => true,
         PropertyId.ColumnCount or PropertyId.Orphans or PropertyId.Widows => true,
-        PropertyId.FontWeight or PropertyId.TabSize or PropertyId.ShapeImageThreshold => true,
+        PropertyId.TextIndent or PropertyId.HyphenateLimitChars or PropertyId.HyphenateLimitLines => true,
+        PropertyId.FontWeight or PropertyId.TabSize or PropertyId.ShapeImageThreshold or PropertyId.TextSizeAdjust => true,
         PropertyId.FontStretch or PropertyId.FontSizeAdjust or PropertyId.FontVariationSettings or PropertyId.FontPalette => true,
-        PropertyId.Opacity => true,
+        PropertyId.Opacity or PropertyId.AspectRatio => true,
         PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => true,
         _ when IsIntrinsicSize(property) => true,
         PropertyId.Color => true,
@@ -423,8 +464,10 @@ public static partial class Interpolator
     /// False when the pair only switches discretely, such as <c>auto</c> to a length, and for equal references.
     /// </summary>
     public static bool CanInterpolate(PropertyId property, CssValue from, CssValue to)
-        // The discrete fallback returns `from` itself before the midpoint; a blend allocates a new value.
-        => IsAnimatable(property) && !ReferenceEquals(Interpolate(property, from, to, 0.25), from);
+        // Compatible lists can switch individual tracks discretely, even with only one track.
+        => property is PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows
+            ? !ReferenceEquals(from, to) && InterpolateGridTracks(from, to, 0.25) is not null
+            : IsAnimatable(property) && !ReferenceEquals(Interpolate(property, from, to, 0.25), from);
 
     /// <summary><see cref="CanInterpolate(PropertyId, CssValue, CssValue)"/> for a standard longhand or a custom property.</summary>
     public static bool CanInterpolate(AnimatedProperty property, CssValue from, CssValue to)

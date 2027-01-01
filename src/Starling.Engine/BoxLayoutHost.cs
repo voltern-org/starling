@@ -1832,6 +1832,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         EnsureFresh("scroll-write");
+        if (_root is not null)
+        {
+            _frameTransforms ??= new TransformInputs(FrameStyle, null);
+            if (element is null)
+            {
+                ScrollSnap.MeasureFor(_root, isRoot: true, _scrollState, _frameTransforms);
+            }
+            else if (BoxByElement.TryGetValue(element, out var box))
+            {
+                ScrollSnap.MeasureFor(box, isRoot: false, _scrollState, _frameTransforms);
+            }
+        }
+
         _scrollState.WriteDestination(element, x, y, relative);
     }
 
@@ -2153,7 +2166,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
             if (includeAnimations && hasBox && (UsedSize(box!, computed, propertyName)
                 ?? UsedInset(box!, computed, propertyName)
-                ?? UsedMargin(box!, computed, propertyName)
+                ?? UsedBoxEdge(box!, computed, propertyName)
                 ?? box!.GridPositioningTracks?.ResolvedTrackList(computed, propertyName)) is { } used)
             {
                 return used;
@@ -2260,10 +2273,9 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
     }
 
-    // [Spec] CSSOM 9: a margin resolves to its used value when it applies to
-    // the box. Layout gives an auto or percentage margin its length; a margin
-    // does not apply to a table part other than a caption.
-    private static string? UsedMargin(Box box, ComputedStyle style, string propertyName)
+    // CSSOM §9: percentage edges resolve against the layout containing block,
+    // which can be a grid area rather than the parent box.
+    private static string? UsedBoxEdge(Box box, ComputedStyle style, string propertyName)
     {
         if (box.Kind == BoxKind.Text || BoxTreeBuilder.IsNonAtomicInline(box) || !PropertyRegistry.TryGetPropertyId(propertyName, out var side))
         {
@@ -2271,16 +2283,21 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         side = StyleEngine.PhysicalProperty(style, side);
-        if (side is not (PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft)
+        var padding = side is PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft;
+        if (!padding && side is not (PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft)
             || style.Get(side) is CssLength { Unit: CssLengthUnit.Px }
-            || style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.StartsWith("table-", StringComparison.OrdinalIgnoreCase)
-                && !display.Equals("table-caption", StringComparison.OrdinalIgnoreCase))
+            || style.Get(PropertyId.Display) is CssKeyword { Name: var display } && display.StartsWith("table-", StringComparison.Ordinal)
+                && display != "table-caption" && !(padding && display == "table-cell"))
         {
             return null;
         }
 
         var used = side switch
         {
+            PropertyId.PaddingTop => box.Padding.Top,
+            PropertyId.PaddingRight => box.Padding.Right,
+            PropertyId.PaddingBottom => box.Padding.Bottom,
+            PropertyId.PaddingLeft => box.Padding.Left,
             PropertyId.MarginTop => box.Margin.Top,
             PropertyId.MarginRight => box.Margin.Right,
             PropertyId.MarginBottom => box.Margin.Bottom,
@@ -2501,7 +2518,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 }
                 if (box is not null && (UsedSize(box, pseudo, propertyName)
                     ?? UsedInset(box, pseudo, propertyName)
-                    ?? UsedMargin(box, pseudo, propertyName)
+                    ?? UsedBoxEdge(box, pseudo, propertyName)
                     ?? box.GridPositioningTracks?.ResolvedTrackList(pseudo, propertyName)) is { } size)
                 {
                     return size;

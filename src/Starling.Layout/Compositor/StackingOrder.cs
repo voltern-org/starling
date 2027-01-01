@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Dom;
 using Starling.Layout.Box;
 
 namespace Starling.Layout.Compositor;
@@ -42,7 +43,7 @@ public static class StackingOrder
         PropertyId.ZIndex, PropertyId.Order, PropertyId.Opacity, PropertyId.Transform, PropertyId.Translate, PropertyId.Rotate, PropertyId.Scale,
         PropertyId.TransformOrigin, PropertyId.TransformStyle, PropertyId.Perspective, PropertyId.PerspectiveOrigin,
         PropertyId.BackfaceVisibility, PropertyId.Filter, PropertyId.BackdropFilter, PropertyId.MixBlendMode, PropertyId.Isolation,
-        PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
+        PropertyId.Clip, PropertyId.ClipPath, PropertyId.MaskImage, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat,
         PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskMode, PropertyId.MaskComposite, PropertyId.WillChange,
         PropertyId.Contain, PropertyId.ContentVisibility,
     ];
@@ -97,7 +98,18 @@ public static class StackingOrder
             return;
         }
 
-        var collector = new Collector<TState>(styleOf, enterChildren);
+        HashSet<Element>? skipped = null;
+        foreach (var child in context.Children)
+        {
+            if (child.InTopLayer)
+            {
+                skipped = new(ReferenceEqualityComparer.Instance);
+                CollectSkippedElements(context, styleOf, skipped);
+                break;
+            }
+        }
+
+        var collector = new Collector<TState>(styleOf, enterChildren, skipped);
         var flow = new Layer<TState>();
         collector.PlaceChildren(context, childState, flow);
         var start = sink.Count;
@@ -228,7 +240,43 @@ public static class StackingOrder
     private static int CompareZThenTree<TState>((int Z, int Order, PaintStep<TState> Step) a, (int Z, int Order, PaintStep<TState> Step) b)
         => a.Z != b.Z ? a.Z.CompareTo(b.Z) : a.Order.CompareTo(b.Order);
 
-    private sealed class Collector<TState>(Func<Box.Box, ComputedStyle?> styleOf, Func<Box.Box, TState, TState> enterChildren)
+    private static void CollectSkippedElements(Box.Box box, Func<Box.Box, ComputedStyle?> styleOf, HashSet<Element> skipped)
+    {
+        if (box.Element is { } element && box.SkipsContents(styleOf(box)))
+        {
+            skipped.Add(element);
+        }
+
+        foreach (var child in box.Children)
+        {
+            CollectSkippedElements(child, styleOf, skipped);
+        }
+    }
+
+    // CSS Containment 2 §4: descendants in skipped contents are not rendered,
+    // including boxes promoted to the top layer as children of the root.
+    private static bool HasSkippedAncestor(Box.Box box, HashSet<Element>? skipped)
+    {
+        if (skipped is null || box.Element is not { } element)
+        {
+            return false;
+        }
+
+        for (var ancestor = FlatTree.InheritanceParent(element); ancestor is not null; ancestor = FlatTree.InheritanceParent(ancestor))
+        {
+            if (skipped.Contains(ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private sealed class Collector<TState>(
+        Func<Box.Box, ComputedStyle?> styleOf,
+        Func<Box.Box, TState, TState> enterChildren,
+        HashSet<Element>? skipped)
     {
         public List<(int Z, int Order, PaintStep<TState> Step)> Negative { get; } = [];
 
@@ -266,10 +314,9 @@ public static class StackingOrder
 
         private void Place(Box.Box box, TState state, Layer<TState> layer, bool isItem)
         {
-            if (box.HiddenByAnchor)
+            if (box.HiddenByAnchor || box.VisuallySuppressed || (box.InTopLayer && HasSkippedAncestor(box, skipped)))
             {
-                // Conditional anchor visibility suppresses the entire
-                // subtree, including independently stacked descendants.
+                // Suppression includes independently stacked descendants.
                 return;
             }
             var step = new PaintStep<TState>(PaintStepKind.OwnContent, box, state);

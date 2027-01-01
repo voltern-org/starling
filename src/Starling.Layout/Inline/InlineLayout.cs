@@ -149,6 +149,7 @@ internal sealed partial class InlineLayout
         var placedImages = new List<ImageBox>();
         var placedAtomics = new List<InlineBox>();
         var lines = new List<LineSpan>();
+        var clearFloors = new Dictionary<int, double>();
         var aligned = new List<AlignedItem>();
         var staticBoxes = new List<Box.Box>();
         var line = new LineState(lines, floats ?? new Block.FloatSpace(new Block.FloatContext(availableWidth), 0, 0),
@@ -352,10 +353,16 @@ internal sealed partial class InlineLayout
                     pendingStartEdge = 0;
                     _lineStates.Peek().PlaceContent();
                     break;
-                case LineBreakRun:
+                case LineBreakRun breakRun:
                     // <br>: a forced line break. Close the current line and
                     // start a fresh one at the container's line height.
                     BreakLine(ref cursorY, ref currentLineHeight, lineHeight, forced: true);
+                    if (breakRun.Box?.Style?.Get(PropertyId.Clear) is CssKeyword { Name: "left" or "right" or "both" } clear
+                        && line.Floats.Context.Count > 0)
+                    {
+                        clearFloors[lines.Count] = line.Floats.Context.ClearY(clear.Name) - line.Floats.Y;
+                    }
+
                     cursorX = LineLeft;
                     pendingStartEdge = 0;
                     _lineStates.Peek().PlaceContent();
@@ -374,6 +381,14 @@ internal sealed partial class InlineLayout
         var finalLineHeight = afterTrailingBreak && !ReservesEmptyTextLine(container.Element) ? 0 : currentLineHeight;
         // At the block end, pre-wrap spaces hang only if they overflow.
         lines.Add(new LineSpan(cursorY, finalLineHeight, line.Left, line.Right, ForcedBreak: !editableValue));
+        foreach (var (index, floor) in clearFloors)
+        {
+            if (index < lines.Count)
+            {
+                lines[index] = lines[index] with { ClearFloor = floor };
+            }
+        }
+
         line.PlacePendingFloats(cursorY + line.UsedHeight(finalLineHeight));
         _lineStates.Pop();
 
@@ -389,8 +404,10 @@ internal sealed partial class InlineLayout
         }
 
         TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
+        MarkHangingWhitespace(lines, fragments, placedImages, placedAtomics);
         TrimLinePunctuation(fragments);
-        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut);
+        var lineBaselines = new List<double>(lines.Count);
+        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut, lineBaselines);
 
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
@@ -400,24 +417,25 @@ internal sealed partial class InlineLayout
         {
             balance?.Read(lines, fragments, placedImages, placedAtomics, container.Style, line.Floats.Axes, contentHeight);
         }
-        if (floats is null)
+        var block = container is AnonymousBlockBox ? container.Parent : container;
+        var clampSpec = LineClampSpec.Resolve(block);
+        if (floats is null && clampSpec is null)
         {
             contentHeight = Math.Max(contentHeight, line.Floats.Context.MaxFloatBottom());
         }
 
-        // CSS UI 4 §7 (text-overflow: ellipsis) + the legacy -webkit-line-clamp
-        // pattern: both are fragment surgery on the finished lines, applied
-        // before alignment so paint just draws the kept fragments. The block's
-        // own style lives on the anonymous wrapper's parent (the wrapper only
-        // inherits text properties).
-        var blockStyle = container.Kind == BoxKind.AnonymousBlock
-            ? container.Parent?.Style
-            : container.Style;
+        // CSS UI 4 §7 (text-overflow: ellipsis), CSS Overflow 4 §4.2
+        // (block-ellipsis) and §5.1 (line-clamp): fragment surgery on the
+        // finished lines, applied before alignment so paint just draws the kept
+        // fragments. The block's own style lives on the anonymous wrapper's
+        // parent (the wrapper only inherits text properties).
+        var blockStyle = block?.Style;
+        var clampContext = FloatLayout?.ActiveLineClamp;
         var clamped = false;
         if (blockStyle is not null && fragments.Count > 0)
         {
             contentHeight = ApplyEllipsisAndClamp(
-                blockStyle, availableWidth, contentHeight,
+                blockStyle, clampSpec, clampContext, container, availableWidth, contentHeight,
                 lines, fragments, placedImages, placedAtomics, measure && balance is not { IncludesClamp: true },
                 displaceOverlongWord: balance is { IncludesClamp: true }, out clamped);
         }
@@ -432,6 +450,11 @@ internal sealed partial class InlineLayout
         {
             deferred = AlignLines(container, lines, fragments, placedImages, placedAtomics, endEdges,
                 line.Floats.Axes, line.RubySlots, firstLine, aligned);
+            if (!deferred)
+            {
+                contentHeight = ApplyTextBoxTrim(container, firstLine, lines, lineBaselines, fragments, placedImages, placedAtomics, staticBoxes, contentHeight);
+            }
+
             if (!deferred && firstLine is not null)
             {
                 container.FirstLine = FirstLineGeometry(firstLine, fragments, aligned);
@@ -791,8 +814,19 @@ internal sealed partial class InlineLayout
                     atLineStart, pendingStartEdge == 0, ref cursorX);
             }
             var spaceWidth = token.IsTab
-                ? TabAdvance(cursorX, token.Advance, fontSize, spec)
+                ? TabAdvance(cursorX + RtlTabOffset(style), token.Advance, fontSize, spec, UsesUprightGlyphs(style))
                 : token.Advance + wordSpacing * token.SpaceCount;
+
+            // A preserved tab cannot hang under white-space:pre, so it wraps at
+            // a break opportunity before it rather than overflowing the line.
+            if (token.IsTab && !ws.Wrap && cursorX + spaceWidth > LineRight + WrapTolerance
+                && !atLineStart && openWords is null
+                && CollapsedSpaceWidthBefore(fragments, cursorX, cursorY).HasValue)
+            {
+                BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
+                cursorX = LineLeft + pendingStartEdge;
+                spaceWidth = TabAdvance(cursorX + RtlTabOffset(style), token.Advance, fontSize, spec, UsesUprightGlyphs(style));
+            }
 
             if (ws.BreakSpaces && ws.Wrap && cursorX + spaceWidth > LineRight + WrapTolerance)
             {
@@ -816,7 +850,7 @@ internal sealed partial class InlineLayout
                 }
                 if (token.IsTab)
                 {
-                    spaceWidth = TabAdvance(cursorX, token.Advance, fontSize, spec);
+                    spaceWidth = TabAdvance(cursorX + RtlTabOffset(style), token.Advance, fontSize, spec, UsesUprightGlyphs(style));
                 }
             }
 
@@ -1346,7 +1380,7 @@ internal sealed partial class InlineLayout
                     }
                     while (i < segment.Length && forms![i] == 1
                         && (segment[i] == '\u00ad' || char.IsLetter(segment, i))
-                        && !LineBreakRules.IsEastAsianBreak(segment, i, wrapping == CharacterWrapping.KeepAll));
+                        && !LineBreakRules.IsBreakBetweenCharacters(segment, i, wrapping));
                     var source = segment[start..i];
                     var plain = source.Replace("\u00ad", "", StringComparison.Ordinal);
                     tokens.Add(UprightWord(plain, fontSize, spec, letterSpacing) with
@@ -1448,7 +1482,7 @@ internal sealed partial class InlineLayout
                 {
                     i++;
                     if (LineBreakRules.IsBreakAfterHyphen(segment, i)
-                        || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, wrapping == CharacterWrapping.KeepAll))
+                        || (ws.Wrap && LineBreakRules.IsBreakBetweenCharacters(segment, i, wrapping))
                         || SpacingBoundary(segment, i, punctuation))
                     {
                         break;
@@ -1652,7 +1686,7 @@ internal sealed partial class InlineLayout
     /// Resolve <c>tab-size</c> to px. A bare number is that many advance widths
     /// of the space (U+0020) glyph; a length is used directly (CSS Text 3 §6.4).
     /// </summary>
-    private double TabAdvance(double inlinePosition, double interval, double fontSize, FontSpec spec)
+    private double TabAdvance(double inlinePosition, double interval, double fontSize, FontSpec spec, bool upright)
     {
         if (interval <= 0)
         {
@@ -1661,9 +1695,29 @@ internal sealed partial class InlineLayout
 
         var nextStop = (Math.Floor(inlinePosition / interval) + 1) * interval;
         var advance = nextStop - inlinePosition;
-        // CSS Text 3 §4.2 skips the nearest stop when it is less than half a ch away.
-        return advance < _measurer.MeasureWidth("0", fontSize, spec) / 2 ? advance + interval : advance;
+        // CSS Text 3 §4.2 skips the nearest stop when it is less than half a ch
+        // away. CSS Values 4 §5.1.1 falls back to 0.5em, or 1em upright, when
+        // the font has no 0 glyph.
+        var digit = _measurer.MeasureWidth("0", fontSize, spec);
+        var halfCh = digit > 0 ? digit / 2 : fontSize / 4;
+        if (upright)
+        {
+            // Upright text uses the 1em fallback for a font without a 0 glyph.
+            halfCh = Math.Max(halfCh, fontSize / 2);
+        }
+        return advance < halfCh ? advance + interval : advance;
     }
+
+    private static bool UsesUprightGlyphs(ComputedStyle? style)
+        => style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" }
+            && style?.Get(PropertyId.TextOrientation) is CssKeyword { Name: "upright" };
+
+    // CSS Text 4 §4.3.2 anchors tab stops at the block's starting content
+    // edge, which is the right edge in right-to-left text.
+    private double RtlTabOffset(ComputedStyle? style)
+        => style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }
+            ? _lineStates.Peek().Width - LineRight
+            : 0;
 
     private double ResolveTabSize(ComputedStyle? style, double fontSize, ComputedStyle? container)
     {
@@ -1746,6 +1800,30 @@ internal sealed partial class InlineLayout
     /// </remarks>
     private void LayoutAtomic(InlineBox box, double availableWidth)
     {
+        // An atomic inline establishes an independent formatting context: its
+        // own line boxes are skipped by an enclosing line-clamp container.
+        var layout = FloatLayout;
+        var savedClamp = layout?.ActiveLineClamp;
+        if (layout is not null)
+        {
+            layout.ActiveLineClamp = null;
+        }
+
+        try
+        {
+            LayoutAtomicBox(box, availableWidth);
+        }
+        finally
+        {
+            if (layout is not null)
+            {
+                layout.ActiveLineClamp = savedClamp;
+            }
+        }
+    }
+
+    private void LayoutAtomicBox(InlineBox box, double availableWidth)
+    {
         if (box is MarkerBox marker)
         {
             var (markerWidth, markerHeight, margin) = InsideMarkerGeometry(marker);
@@ -1819,6 +1897,11 @@ internal sealed partial class InlineLayout
         // width is the containing block's less this box's own edges, not the
         // space left on the current line.
         var shrinkAvailable = Math.Max(0, availableWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+        var widthBasis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
+        // css-sizing-3 §4.2: stretch fills the containing block, and the
+        // stretch() function sizes the margin box to its argument.
+        var stretchedWidth = Block.BlockLayout.StretchInlineWidth(box, availableWidth, widthBasis, _viewport);
+        var stretchedHeight = Block.BlockLayout.StretchInlineHeight(box, _percentageHeightBasis, _percentageHeightBasis, _viewport);
 
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
@@ -1829,13 +1912,13 @@ internal sealed partial class InlineLayout
         // An inline-size-contained box shrinks to fit as if it were empty
         // (css-contain-2 §3.2), so its contents are laid out at that width.
         var containedWidth = Block.IntrinsicSizes.ContainedWidth(box);
-        var explicitHeight = Block.BlockLayout.ContentBoxSize(box,
+        var explicitHeight = stretchedHeight ?? Block.BlockLayout.ContentBoxSize(box,
             Block.BlockLayout.ResolveHeight(box.Style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         var definiteHeight = explicitHeight is { } height ? ClampAtomicHeight(box, height) : (double?)null;
 
         if (IsTextarea(box.Element))
         {
-            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
             box.TextControlWidth = TextareaContentWidth(box);
             contentWidth = ClampAtomicWidth(box, explicitInner ?? box.TextControlWidth.Value, availableWidth);
             LayoutTextareaValue(box, contentWidth);
@@ -1848,7 +1931,7 @@ internal sealed partial class InlineLayout
             // width (css-flexbox-1 §9.9.1), clamped to the space left on the
             // line, then flex runs at that width so descendants settle.
             var viewport = _viewport ?? new Size(availableWidth, 0);
-            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
             double subWidth;
             if (explicitInner is { } iw)
             {
@@ -1899,7 +1982,7 @@ internal sealed partial class InlineLayout
             // this stage of the project that's fine; real engines compute
             // intrinsic sizes recursively without an extra placement pass.
             var viewport = _viewport ?? new Size(availableWidth, 0);
-            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
 
             double subWidth;
             if (explicitInner is { } iw)
@@ -1933,7 +2016,7 @@ internal sealed partial class InlineLayout
             // width so atomic-inline frames sit at their final X.
             //
             // CSS 2.1 §10.3.5: used-width = min(max(min-content, available), max-content).
-            var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
             double subWidth;
             if (explicitInner is { } iw)
             {
@@ -1968,7 +2051,8 @@ internal sealed partial class InlineLayout
 
         // CSS width: prefer an explicit value if the cascade gave us one.
         // Percentages resolve against the enclosing block's content width.
-        var explicitWidth = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
+        var explicitWidth = stretchedWidth
+            ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
         contentWidth = ClampAtomicWidth(box, explicitWidth ?? contentWidth, availableWidth);
 
         if (Block.BlockLayout.OutsideMarker(box) is var (marker, parentX, parentY))
@@ -2218,6 +2302,16 @@ internal sealed partial class InlineLayout
         labelWidth = Math.Max(labelWidth, LayoutAtomicContent(control, fontSize, spec));
         // The block formatting context centres this line in a taller box.
         PlaceControlTextLine(control, lineHeight);
+        var height = lineHeight;
+        if (TryTrimControlTextBox(control, lineHeight, out var startTrim, out var endTrim))
+        {
+            height = Math.Max(0, lineHeight - startTrim - endTrim);
+            if (startTrim > 0)
+            {
+                ShiftControlText(control, -startTrim);
+            }
+        }
+
         var advance = IsTextEntryInput(control.Element) ? InputContentWidth(control) : labelWidth;
         if (control.VerticalInput && control.ScrollsInput)
         {
@@ -2227,7 +2321,7 @@ internal sealed partial class InlineLayout
         }
 
         control.TextControlWidth = advance;
-        return lineHeight;
+        return height;
     }
 
     /// <summary>True for an <c>&lt;input&gt;</c> whose <c>size</c> attribute sets its width.</summary>
@@ -2336,6 +2430,12 @@ internal sealed partial class InlineLayout
     /// </summary>
     private static double InlineEdgeSize(InlineBox box, InlineBoxMetrics metrics, Block.FloatShapeAxes axes, bool start, out bool decorated)
     {
+        if (!(start ? box.StartsInline : box.EndsInline) && !InlineBoxFragments.Clones(box))
+        {
+            decorated = false;
+            return 0;
+        }
+
         var margin = Side(box.Margin);
         var padding = Side(metrics.Padding);
         var border = Side(metrics.Border);
@@ -2363,6 +2463,11 @@ internal sealed partial class InlineLayout
             _measurer.NormalLineHeight(fontSize, spec),
             ResolvePadding(style, basis),
             ResolveBorder(style));
+        if (TryTrimInlineBox(style, fontSize, spec, metrics) is { } trimmed)
+        {
+            metrics = trimmed;
+        }
+
         box.Metrics = metrics;
         return metrics;
     }
@@ -2389,14 +2494,27 @@ internal sealed partial class InlineLayout
     private double ClampAtomicWidth(InlineBox box, double width, double availableWidth)
     {
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
-        var max = Block.BlockLayout.ContentBoxSize(
-            box, Block.BlockLayout.ResolveMaxLength(box.Style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+        var maxValue = box.Style?.Get(PropertyId.MaxWidth);
+        double? max;
+        if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
+        {
+            max = Block.BlockLayout.StretchInlineWidthBound(box, maxValue, availableWidth, basis, _viewport);
+        }
+        else
+        {
+            max = Block.BlockLayout.ContentBoxSize(
+                box, Block.BlockLayout.ResolveMaxLength(box.Style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+        }
+
         if (max is { } mx && width > mx)
         {
             width = mx;
         }
 
-        var min = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, basis), horizontal: true);
+        var minValue = box.Style?.Get(PropertyId.MinWidth);
+        var min = Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
+            ? Block.BlockLayout.StretchInlineWidthBound(box, minValue, availableWidth, basis, _viewport)
+            : Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, basis), horizontal: true);
         return min is { } mn && width < mn ? mn : width;
     }
 
@@ -2412,15 +2530,31 @@ internal sealed partial class InlineLayout
             return height;
         }
 
-        if (style.Get(PropertyId.MaxHeight) is not CssKeyword { Name: "none" }
-            && Block.BlockLayout.ContentBoxSize(box, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) is { } mx
-            && height > mx)
+        var maxValue = style.Get(PropertyId.MaxHeight);
+        double? max;
+        if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
+        {
+            max = Block.BlockLayout.StretchInlineHeightBound(box, maxValue, _percentageHeightBasis, _percentageHeightBasis, _viewport);
+        }
+        else if (maxValue is CssKeyword { Name: "none" })
+        {
+            max = null;
+        }
+        else
+        {
+            max = Block.BlockLayout.ContentBoxSize(box, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        }
+
+        if (max is { } mx && height > mx)
         {
             height = mx;
         }
 
-        var min = Block.BlockLayout.ContentBoxSize(
-            box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var minValue = style.Get(PropertyId.MinHeight);
+        var min = Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
+            ? Block.BlockLayout.StretchInlineHeightBound(box, minValue, _percentageHeightBasis, _percentageHeightBasis, _viewport)
+            : Block.BlockLayout.ContentBoxSize(
+                box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         return min is { } mn && height < mn ? mn : height;
     }
 
@@ -2542,10 +2676,14 @@ internal sealed partial class InlineLayout
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
         // Under box-sizing:border-box these lengths size the border box
         // (css-sizing-3 §5.1), so the caller resolves padding and border first.
-        var specW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
+        // `stretch` fills the containing block in the inline axis, and
+        // stretch(<length-percentage>) fits the margin box to its argument.
+        var specW = Block.BlockLayout.StretchInlineWidth(image, availableWidth, basis, _viewport)
+            ?? Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
         // CSS 2.1 §10.5: a percentage height resolves against the containing
         // block's definite height and is auto without one.
-        var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var specH = Block.BlockLayout.StretchInlineHeight(image, _percentageHeightBasis, _percentageHeightBasis, _viewport)
+            ?? Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
         // Resolve both bases before transferring the calculated size to an auto axis.
         var naturalWidth = hasRatio && specH is { } height ? height * ratio : iw;
@@ -2573,20 +2711,47 @@ internal sealed partial class InlineLayout
         // §10.4 min/max constraints. When the constrained axis was derived
         // from the other axis (auto), keep aspect ratio while clamping; when
         // it was authored explicitly, clamp only that axis.
-        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
-        if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
+        var maxWValue = style?.Get(PropertyId.MaxWidth);
+        double? maxW;
+        if (Block.BlockLayout.IsStretchKeyword(maxWValue) || maxWValue is CssFunctionValue { Name: "stretch" })
+        {
+            maxW = Block.BlockLayout.StretchInlineWidthBound(image, maxWValue, availableWidth, basis, _viewport);
+        }
+        else if (maxWValue is CssKeyword { Name: "none" })
         {
             maxW = null;
         }
+        else
+        {
+            maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+        }
 
-        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
+        var minWValue = style?.Get(PropertyId.MinWidth);
+        var minW = (Block.BlockLayout.IsStretchKeyword(minWValue) || minWValue is CssFunctionValue { Name: "stretch" }
+            ? Block.BlockLayout.StretchInlineWidthBound(image, minWValue, availableWidth, basis, _viewport)
+            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true)) ?? 0;
 
         // Percentage min/max-height resolve against the containing block's
         // height; when it is auto they behave as their initial values.
-        var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
-            ? null
-            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
-        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
+        var maxHValue = style?.Get(PropertyId.MaxHeight);
+        double? maxH;
+        if (Block.BlockLayout.IsStretchKeyword(maxHValue) || maxHValue is CssFunctionValue { Name: "stretch" })
+        {
+            maxH = Block.BlockLayout.StretchInlineHeightBound(image, maxHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport);
+        }
+        else if (maxHValue is CssKeyword { Name: "none" })
+        {
+            maxH = null;
+        }
+        else
+        {
+            maxH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        }
+
+        var minHValue = style?.Get(PropertyId.MinHeight);
+        var minH = (Block.BlockLayout.IsStretchKeyword(minHValue) || minHValue is CssFunctionValue { Name: "stretch" }
+            ? Block.BlockLayout.StretchInlineHeightBound(image, minHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport)
+            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false)) ?? 0;
 
         double w, h;
         if (specW.HasValue && specH.HasValue)
@@ -2739,17 +2904,6 @@ internal sealed partial class InlineLayout
     // line with a zero-width fragment (CSSOM View client rects).
     private void PlaceOpeningAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, int index, double x, double y, double lineHeight)
     {
-        if (index > 0)
-        {
-            var (owner, fragmentIndex) = fragments[index - 1];
-            var previous = owner.Fragments[fragmentIndex];
-            if (previous.Y.Equals(y) && Math.Abs(previous.X + previous.Width - x) < 0.001
-                && WhiteSpaceMode.IsTrimmableSpace(previous.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces)
-            {
-                x = previous.X;
-            }
-        }
-
         var anchor = NewEmptyAnchor(box, out var baseline);
         box.EmptyAnchor = anchor;
         anchor.Fragments.Add(new TextFragment(string.Empty, x, y, 0, lineHeight, baseline));
@@ -2840,7 +2994,9 @@ internal sealed partial class InlineLayout
         foreach (var (owner, index) in fragments)
         {
             var fragment = owner.Fragments[index];
-            if (!CanTrim(owner, fragment))
+            // Empty anchors carry inline box edges, not ink; they do not keep
+            // trailing collapsible spaces at the end of the line.
+            if (!CanTrim(owner, fragment) && fragment.Text.Length != 0)
             {
                 var line = FragmentLine(fragment.Y);
                 contentEnd[line] = Math.Max(contentEnd[line], fragment.X + fragment.Width);
@@ -2856,13 +3012,22 @@ internal sealed partial class InlineLayout
             SetEnd(atomic);
         }
 
-        for (var i = lastCandidate; i >= 0; i--)
+        // Remove the trailing spaces and move what follows them on the line
+        // left, including empty inline-box anchors and their borders.
+        var removed = new double[lines.Count];
+        for (var i = 0; i < fragments.Count; i++)
         {
             var (owner, index) = fragments[i];
             var fragment = owner.Fragments[index];
-            if (CanTrim(owner, fragment) && fragment.X >= contentEnd[FragmentLine(fragment.Y)])
+            var line = FragmentLine(fragment.Y);
+            if (fragment.X >= contentEnd[line] && CanTrim(owner, fragment))
             {
-                owner.Fragments[index] = fragment with { Width = 0, Shaped = null };
+                owner.Fragments[index] = fragment with { X = fragment.X - removed[line], Width = 0, Shaped = null };
+                removed[line] += fragment.Width;
+            }
+            else if (removed[line] != 0 && fragment.Text.Length == 0)
+            {
+                owner.Fragments[index] = fragment with { X = fragment.X - removed[line] };
             }
         }
 
@@ -2885,6 +3050,105 @@ internal sealed partial class InlineLayout
             var line = LineAt(lines, box.Frame.Y - BlockStartMargin(box.Margin, axes));
             contentEnd[line] = Math.Max(contentEnd[line], box.Frame.Right);
         }
+    }
+
+    // CSS Text 3 §4.1.2: trailing white space that hangs is ink overflow and
+    // does not extend the scrollable overflow area.
+    private static void MarkHangingWhitespace(
+        List<LineSpan> lines,
+        List<(TextBox Owner, int Index)> fragments,
+        List<ImageBox> placedImages,
+        List<InlineBox> placedAtomics)
+    {
+        var inkEnd = new double[lines.Count];
+        Array.Fill(inkEnd, double.NegativeInfinity);
+        var previousY = double.NaN;
+        var previousLine = 0;
+        for (var i = 0; i < fragments.Count; i++)
+        {
+            var (owner, index) = fragments[i];
+            var fragment = owner.Fragments[index];
+            if (fragment.Text.Length == 0 || IsAllWhitespaceFragment(fragment.Text))
+            {
+                continue;
+            }
+            var line = FragmentLine(fragment.Y);
+            inkEnd[line] = Math.Max(inkEnd[line], fragment.X + fragment.Width);
+        }
+        foreach (var image in placedImages)
+        {
+            AddEnd(image.Frame);
+        }
+        foreach (var atomic in placedAtomics)
+        {
+            AddEnd(atomic.Frame);
+        }
+
+        for (var i = 0; i < fragments.Count; i++)
+        {
+            var (owner, index) = fragments[i];
+            var fragment = owner.Fragments[index];
+            if (fragment.Width <= 0 || !IsAllWhitespaceFragment(fragment.Text))
+            {
+                continue;
+            }
+            var line = FragmentLine(fragment.Y);
+            if (fragment.X < inkEnd[line] - 0.001)
+            {
+                continue;
+            }
+            var mode = WhiteSpaceMode.Resolve(owner.Style);
+            if (mode.BreakSpaces || (mode.PreserveSpaces && !mode.Wrap))
+            {
+                continue;
+            }
+            var span = lines[line];
+            var hang = fragment.Width;
+            if (mode.PreserveSpaces && span.ForcedBreak
+                && !HasUnconditionallyHangingWhitespaceAfter(fragments, i, fragment.Y))
+            {
+                var right = span.Right;
+                hang = fragment.X >= right - WrapTolerance ? fragment.Width
+                    : Math.Max(0, fragment.X + fragment.Width - right);
+            }
+            if (hang > 0)
+            {
+                owner.Fragments[index] = fragment with { HangingWhitespace = hang };
+            }
+        }
+
+        int FragmentLine(double y)
+        {
+            if (y != previousY)
+            {
+                previousY = y;
+                previousLine = LineAt(lines, y);
+            }
+
+            return previousLine;
+        }
+
+        void AddEnd(Rect frame)
+        {
+            var line = LineAt(lines, frame.Y);
+            inkEnd[line] = Math.Max(inkEnd[line], frame.Right);
+        }
+    }
+
+    private static bool IsAllWhitespaceFragment(string text)
+    {
+        if (text.Length == 0)
+        {
+            return false;
+        }
+        foreach (var c in text)
+        {
+            if (c is not (' ' or '\t') && !WhiteSpaceMode.IsOtherSpaceSeparator(c))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private bool AlignLines(
@@ -2932,8 +3196,9 @@ internal sealed partial class InlineLayout
         // Group fragments, images, and atomic inline-blocks by line so
         // per-line alignment shifts apply uniformly to everything on the line.
         var lines = new Dictionary<int, LineContents>();
-        foreach (var item in fragments)
+        for (var i = 0; i < fragments.Count; i++)
         {
+            var item = fragments[i];
             var frag = item.Owner.Fragments[item.Index];
             var key = LineAt(lineSpans, frag.Y);
             if (!lines.TryGetValue(key, out var line))
@@ -2944,7 +3209,8 @@ internal sealed partial class InlineLayout
             line.Texts.Add(item);
             // The next item already includes any space before it in its
             // position. Only advances at the end can affect the visible edge.
-            var alignmentEnd = AlignmentEnd(frag, item.Owner.Style ?? style, lineSpans[key]);
+            var alignmentEnd = AlignmentEnd(frag, item.Owner.Style ?? style, lineSpans[key],
+                HasUnconditionallyHangingWhitespaceAfter(fragments, i, frag.Y));
             line.RightEdge = Math.Max(line.RightEdge, alignmentEnd);
             lines[key] = line;
         }
@@ -3166,7 +3432,8 @@ internal sealed partial class InlineLayout
         }
     }
 
-    private static double AlignmentEnd(TextFragment fragment, ComputedStyle? style, LineSpan line)
+    private static double AlignmentEnd(TextFragment fragment, ComputedStyle? style, LineSpan line,
+        bool followedByUnconditionalHang)
     {
         var separator = fragment.Text.Length == 1 && WhiteSpaceMode.IsOtherSpaceSeparator(fragment.Text[0]);
         var end = fragment.X + fragment.Width - fragment.HangingEnd;
@@ -3183,9 +3450,48 @@ internal sealed partial class InlineLayout
 
         // CSS Text 3 §8.2: only the overflowing part of a conditionally
         // hanging sequence hangs. A fully hanging fragment has no edge.
-        return spaces.PreserveSpaces && line.ForcedBreak && fragment.X < line.Right - WrapTolerance
+        // Preserved spaces followed by an unconditionally hanging glyph are
+        // not followed by the forced break and hang unconditionally.
+        return spaces.PreserveSpaces && line.ForcedBreak && !followedByUnconditionalHang
+            && fragment.X < line.Right - WrapTolerance
             ? Math.Min(end, line.Right)
             : 0;
+    }
+
+    // True when another trailing whitespace fragment on the same line hangs
+    // unconditionally, such as an ideographic space under white-space:normal.
+    private static bool HasUnconditionallyHangingWhitespaceAfter(
+        List<(TextBox Owner, int Index)> fragments, int index, double y)
+    {
+        for (var i = index + 1; i < fragments.Count; i++)
+        {
+            var (owner, at) = fragments[i];
+            var next = owner.Fragments[at];
+            if (Math.Abs(next.Y - y) > 0.001)
+            {
+                break;
+            }
+            if (next.Text.Length == 0)
+            {
+                continue;
+            }
+            if (!IsWhitespaceText(next.Text) && !IsOtherSpaceSeparatorText(next.Text))
+            {
+                return false;
+            }
+            var mode = WhiteSpaceMode.Resolve(owner.Style);
+            if (mode.CollapseSpaces && WhiteSpaceMode.IsTrimmableSpace(next.Text))
+            {
+                // Collapsible spaces are removed at the end of the line.
+                continue;
+            }
+            if (mode.CollapseSpaces && !mode.BreakSpaces)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -3199,7 +3505,10 @@ internal sealed partial class InlineLayout
 
     /// <summary>A line box: its top in the container's content space, its
     /// height, and its left and right edges between the floats beside it.</summary>
-    private readonly record struct LineSpan(double Top, double Height, double Left, double Right, double ReservedGrowth = 0, bool ForcedBreak = false);
+    private readonly record struct LineSpan(double Top, double Height, double Left, double Right, double ReservedGrowth = 0, bool ForcedBreak = false)
+    {
+        public double? ClearFloor { get; init; }
+    }
 
     /// <summary>The state of one <see cref="LayoutLines"/> call: its closed
     /// lines, its float context, and the edges of the current line.</summary>
@@ -3830,10 +4139,20 @@ internal sealed partial class InlineLayout
         List<(TextBox Owner, int Index)> fragments,
         List<Box.Box> staticBoxes,
         LineStrut normal,
-        LineStrut firstStrut)
+        LineStrut firstStrut,
+        List<double>? lineBaselines)
     {
+        lineBaselines?.Clear();
         if (items.Count == 0 && texts.Count == 0)
         {
+            if (lineBaselines is not null)
+            {
+                for (var i = 0; i < lines.Count; i++)
+                {
+                    lineBaselines.Add(lines[i].Top + (i == 0 ? firstStrut.Baseline : normal.Baseline));
+                }
+            }
+
             return 0;
         }
 
@@ -3877,6 +4196,7 @@ internal sealed partial class InlineLayout
             if (first == next && textExtent is null)
             {
                 lines[i] = old with { Top = top };
+                lineBaselines?.Add(top + baseline);
                 continue;
             }
 
@@ -3903,6 +4223,7 @@ internal sealed partial class InlineLayout
 
             shifts[i] = shift;
             lines[i] = old with { Top = top, Height = height };
+            lineBaselines?.Add(top + shift + baseline);
             growth += height - old.Height - old.ReservedGrowth;
         }
 
@@ -4013,10 +4334,27 @@ internal sealed partial class InlineLayout
             return Align(box, containerStyle, line, marginHeight, box.Margin.Top + contentTop + ControlTextLine(box, contentHeight).Baseline, box.Margin.Top);
         }
 
-        // A textarea is a scroll container. An orthogonal inline-block
-        // has no parallel line box from which to take a baseline.
-        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "textarea" }
-            || box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" })
+        // An orthogonal inline-block has no parallel line box.
+        if (box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: not "horizontal-tb" })
+        {
+            return Align(box, containerStyle, line, marginHeight, marginHeight, box.Margin.Top);
+        }
+
+        var textarea = IsTextarea(box.Element);
+        if (box.Style?.Get(PropertyId.BaselineSource) is CssKeyword { Name: "first" or "last" } source
+            && (!textarea || source.Name == "first")
+            && !Block.IntrinsicSizes.HasLayoutContainment(box)
+            && box.TextBaseline(source.Name == "last", horizontalAxis: false) is { } selected)
+        {
+            // CSS Align 3 §9.1 clamps a scroll container's baseline to its border.
+            if (textarea || box.Style.Get(PropertyId.OverflowY) is CssKeyword { Name: not ("visible" or "clip") })
+            {
+                selected = Math.Clamp(selected, 0, box.Frame.Height);
+            }
+            return Align(box, containerStyle, line, marginHeight, box.Margin.Top + selected, box.Margin.Top);
+        }
+
+        if (textarea)
         {
             return Align(box, containerStyle, line, marginHeight, marginHeight, box.Margin.Top);
         }
@@ -4295,30 +4633,33 @@ internal sealed partial class InlineLayout
         => style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not ("visible" or "clip") }
             || style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not ("visible" or "clip") };
 
-    // ---- text-overflow: ellipsis + -webkit-line-clamp ------------------------
+    // ---- text-overflow, block-ellipsis and line-clamp -----------------------
 
     private const string EllipsisText = "\u2026";
 
     /// <summary>
-    /// Post-finalization line surgery (CSS UI 4 §7 / CSS Overflow 4 §5). Two
-    /// behaviours share the machinery:
+    /// Post-finalization line surgery (CSS UI 4 §7 / CSS Overflow 4 §4.2, §5).
+    /// Two behaviours share the machinery:
     /// <list type="bullet">
     ///   <item><c>text-overflow: ellipsis</c> on a block whose
     ///   <c>overflow-x</c> is not <c>visible</c> and whose white-space
     ///   prevents wrapping: every line whose inline content overflows the
     ///   content box is truncated at the content edge and a single U+2026
     ///   glyph that fits inside the box is appended.</item>
-    ///   <item>the legacy clamp pattern — <c>display:-webkit-box</c> +
-    ///   <c>-webkit-box-orient:vertical</c> + <c>-webkit-line-clamp:N</c> —
-    ///   caps the box at N line boxes, drops every later line's fragments
-    ///   (so paint and overflow geometry exclude them), and ellipsizes
-    ///   line N.</item>
+    ///   <item><c>line-clamp</c> / <c>-webkit-line-clamp</c>: the line budget
+    ///   comes from the enclosing line-clamp container's context (or the
+    ///   block's own value when the inline formatting context is laid out
+    ///   directly). Lines after the clamp point are dropped and the block
+    ///   overflow ellipsis is placed on the clamped line.</item>
     /// </list>
     /// Cold path: the common case exits on two style reads. Bidi/RTL ellipsis
     /// placement is out of scope — lines are truncated at their right edge.
     /// </summary>
     private double ApplyEllipsisAndClamp(
         ComputedStyle blockStyle,
+        LineClampSpec? clampSpec,
+        LineClampContext? clampContext,
+        Box.Box owner,
         double availableWidth,
         double contentHeight,
         List<LineSpan> lines,
@@ -4330,9 +4671,11 @@ internal sealed partial class InlineLayout
         out bool clamped)
     {
         clamped = false;
-        var clampLines = ResolveLineClamp(blockStyle);
-        var ellipsisActive = clampLines == 0 && ResolveEllipsisActive(blockStyle);
-        if (clampLines == 0 && !ellipsisActive)
+        var spec = clampContext?.Spec ?? clampSpec;
+        var limit = clampContext?.Remaining ?? clampSpec?.Lines;
+        var hasClamp = spec is not null && limit is > 0;
+        var ellipsisActive = !hasClamp && ResolveEllipsisActive(blockStyle);
+        if (!hasClamp && !ellipsisActive)
         {
             return contentHeight;
         }
@@ -4340,9 +4683,15 @@ internal sealed partial class InlineLayout
         // Distinct text tops, one per line, ascending. Every fragment on a
         // line carries the same Y, so exact-equality grouping is sound.
         var lineTops = new List<double>();
-        foreach (var (owner, index) in fragments)
+        foreach (var (fragmentOwner, index) in fragments)
         {
-            var y = owner.Fragments[index].Y;
+            var fragment = fragmentOwner.Fragments[index];
+            // Zero-width anchors preserve client rects but do not create lines.
+            if (hasClamp && fragment.Text.Length == 0 && fragment.Width == 0)
+            {
+                continue;
+            }
+            var y = fragment.Y;
             if (!lineTops.Contains(y))
             {
                 lineTops.Add(y);
@@ -4354,38 +4703,67 @@ internal sealed partial class InlineLayout
         var clampCut = double.PositiveInfinity;
         var forcedLineTop = double.NaN;
 
-        if (clampLines > 0 && lineTops.Count > clampLines)
+        if (hasClamp && spec is not null && limit is { } maxLines)
         {
-            clamped = true;
-            // Lines stack contiguously, so the top of line N+1's box is the
-            // bottom of line N — the clamped content height. Its text may sit
-            // lower than the box top.
-            clampCut = lines[LineAt(lines, lineTops[clampLines])].Top;
-            forcedLineTop = lineTops[clampLines - 1];
-            foreach (var fragRef in fragments)
+            if (lineTops.Count > maxLines)
             {
-                if (fragRef.Owner.Fragments[fragRef.Index].Y >= clampCut)
+                clamped = true;
+                // Lines stack contiguously, so the top of line N+1's box is
+                // the bottom of line N — the clamped content height. Its text
+                // may sit lower than the box top.
+                clampCut = lines[LineAt(lines, lineTops[maxLines])].Top;
+                forcedLineTop = lineTops[maxLines - 1];
+                if (clampContext is not null)
                 {
-                    dropped.Add(fragRef);
+                    clampContext.Remaining = 0;
+                    clampContext.Exhausted = true;
+                }
+
+                foreach (var fragRef in fragments)
+                {
+                    if (fragRef.Owner.Fragments[fragRef.Index].Y >= clampCut)
+                    {
+                        dropped.Add(fragRef);
+                    }
+                }
+                // Replaced / atomic inline boxes on clamped-away lines: zero
+                // the frame so paint and overflow geometry exclude them.
+                foreach (var image in placedImages)
+                {
+                    if (image.Frame.Y >= clampCut - 0.0001)
+                    {
+                        image.Frame = new Rect(image.Frame.X, clampCut, 0, 0);
+                    }
+                }
+                foreach (var atomic in placedAtomics)
+                {
+                    if (atomic.Frame.Y >= clampCut - 0.0001)
+                    {
+                        atomic.Frame = new Rect(atomic.Frame.X, clampCut, 0, 0);
+                    }
+                }
+                contentHeight = clampCut;
+            }
+            else if (lineTops.Count == maxLines)
+            {
+                if (clampContext is not null)
+                {
+                    clampContext.Remaining = 0;
+                    // A clamp point after the last line of an inline
+                    // formatting context exists only when more in-flow content
+                    // follows in the line-clamp container's formatting context.
+                    if (HasFollowingInFlowContent(owner, clampContext.Container))
+                    {
+                        clamped = true;
+                        forcedLineTop = lineTops[maxLines - 1];
+                        clampContext.Exhausted = true;
+                    }
                 }
             }
-            // Replaced / atomic inline boxes on clamped-away lines: zero the
-            // frame so paint and overflow geometry exclude them.
-            foreach (var image in placedImages)
+            else if (clampContext is not null)
             {
-                if (image.Frame.Y >= clampCut - 0.0001)
-                {
-                    image.Frame = new Rect(image.Frame.X, clampCut, 0, 0);
-                }
+                clampContext.Remaining = maxLines - lineTops.Count;
             }
-            foreach (var atomic in placedAtomics)
-            {
-                if (atomic.Frame.Y >= clampCut - 0.0001)
-                {
-                    atomic.Frame = new Rect(atomic.Frame.X, clampCut, 0, 0);
-                }
-            }
-            contentHeight = clampCut;
         }
 
         // Ellipsizing must never affect intrinsic sizing (CSS UI 4 §7.1.1):
@@ -4399,6 +4777,7 @@ internal sealed partial class InlineLayout
         }
 
         const double overflowTolerance = 0.05;
+        var ellipsisText = spec?.EllipsisText ?? EllipsisText;
         for (var i = 0; i < lineTops.Count; i++)
         {
             var top = lineTops[i];
@@ -4408,35 +4787,42 @@ internal sealed partial class InlineLayout
             }
 
             var force = top.Equals(forcedLineTop); // the clamp's last visible line
-            if (!force)
+            if (force)
             {
-                if (!ellipsisActive)
+                if (spec is null || spec.RendersEllipsis)
                 {
-                    continue;
+                    EllipsizeLine(blockStyle, top, availableWidth, fragments, dropped,
+                        force && displaceOverlongWord, ellipsisText, spec is not null);
                 }
-                // Ellipsize only lines that actually overflow the content box.
-                double rightmost = 0;
-                foreach (var (owner, index) in fragments)
-                {
-                    if (dropped.Contains((owner, index)))
-                    {
-                        continue;
-                    }
-
-                    var frag = owner.Fragments[index];
-                    if (frag.Y != top)
-                    {
-                        continue;
-                    }
-
-                    rightmost = Math.Max(rightmost, frag.X + frag.Width);
-                }
-                if (rightmost <= availableWidth + overflowTolerance)
-                {
-                    continue;
-                }
+                continue;
             }
-            EllipsizeLine(blockStyle, top, availableWidth, fragments, dropped, force && displaceOverlongWord);
+            if (!ellipsisActive)
+            {
+                continue;
+            }
+            // Ellipsize only lines that actually overflow the content box.
+            double rightmost = 0;
+            foreach (var (fragmentOwner, index) in fragments)
+            {
+                if (dropped.Contains((fragmentOwner, index)))
+                {
+                    continue;
+                }
+
+                var frag = fragmentOwner.Fragments[index];
+                if (frag.Y != top)
+                {
+                    continue;
+                }
+
+                rightmost = Math.Max(rightmost, frag.X + frag.Width);
+            }
+            if (rightmost <= availableWidth + overflowTolerance)
+            {
+                continue;
+            }
+
+            EllipsizeLine(blockStyle, top, availableWidth, fragments, dropped, false, EllipsisText, false);
         }
 
         RemoveDroppedFragments(fragments, dropped);
@@ -4456,7 +4842,9 @@ internal sealed partial class InlineLayout
         double availableWidth,
         List<(TextBox Owner, int Index)> fragments,
         HashSet<(TextBox Owner, int Index)> dropped,
-        bool displaceOverlongWord)
+        bool displaceOverlongWord,
+        string ellipsisText,
+        bool blockEllipsis)
     {
         // The line's surviving fragments in X order. The master list is
         // append-ordered (X-ascending within a line); sort defensively.
@@ -4483,7 +4871,7 @@ internal sealed partial class InlineLayout
 
         var blockFontSize = ResolveFontSize(blockStyle);
         var blockSpec = ResolveFontSpec(blockStyle);
-        var ellipsisShaped = _measurer.Shape(EllipsisText, blockFontSize, blockSpec);
+        var ellipsisShaped = _measurer.Shape(ellipsisText, blockFontSize, blockSpec);
         var ellipsisWidth = ellipsisShaped.Advance;
 
         // Content must end by `limit` so the ellipsis itself stays inside the
@@ -4506,6 +4894,20 @@ internal sealed partial class InlineLayout
                 endSet = true;
                 attachAt = i;
                 continue;
+            }
+
+            if (blockEllipsis && attachAt >= 0)
+            {
+                // CSS Overflow 4 §4.2: displace content back to the last soft
+                // wrap opportunity that fits the whole block overflow ellipsis.
+                // Fragments are tokens (words and spaces), so dropping the
+                // boundary token leaves that opportunity before the ellipsis.
+                for (var j = i; j < line.Count; j++)
+                {
+                    dropped.Add(line[j]);
+                }
+
+                break;
             }
 
             // Boundary fragment: keep the longest prefix whose advance fits
@@ -4596,7 +4998,35 @@ internal sealed partial class InlineLayout
         var anchorFrag = anchor.Owner.Fragments[anchor.Index];
         var x = endSet ? end : anchorFrag.X;
         AddFragment(anchor.Owner, fragments, new TextFragment(
-            EllipsisText, x, lineTop, ellipsisWidth, anchorFrag.Height, anchorFrag.Baseline, ellipsisShaped));
+            ellipsisText, x, lineTop, ellipsisWidth, anchorFrag.Height, anchorFrag.Baseline, ellipsisShaped) { GeneratedEllipsis = true });
+    }
+
+    /// <summary>True when in-flow block-level content follows <paramref name="current"/>
+    /// inside the line-clamp container, so the last line of this inline
+    /// formatting context precedes a clamp point.</summary>
+    private static bool HasFollowingInFlowContent(Box.Box current, Box.Box container)
+    {
+        var node = current;
+        while (!ReferenceEquals(node, container) && node.Parent is { } parent)
+        {
+            var siblings = parent.Children;
+            var index = siblings.IndexOf(node);
+            for (var i = index + 1; i < siblings.Count; i++)
+            {
+                var sibling = siblings[i];
+                if (sibling.VisuallySuppressed || Block.BlockLayout.IsOutOfFlow(sibling.Style)
+                    || Block.BlockLayout.IsFloat(sibling.Style))
+                {
+                    continue;
+                }
+
+                return true;
+            }
+
+            node = parent;
+        }
+
+        return false;
     }
 
     private static bool IsWhitespaceText(string text)
@@ -4604,6 +5034,18 @@ internal sealed partial class InlineLayout
         foreach (var c in text)
         {
             if (c is not (' ' or '\t'))
+            {
+                return false;
+            }
+        }
+        return text.Length > 0;
+    }
+
+    private static bool IsOtherSpaceSeparatorText(string text)
+    {
+        foreach (var c in text)
+        {
+            if (!WhiteSpaceMode.IsOtherSpaceSeparator(c))
             {
                 return false;
             }
@@ -4698,31 +5140,6 @@ internal sealed partial class InlineLayout
         return !WhiteSpaceMode.Resolve(style).Wrap;
     }
 
-    /// <summary>
-    /// The legacy clamp trio: <c>display:-webkit-box</c> +
-    /// <c>-webkit-box-orient:vertical</c> + <c>-webkit-line-clamp:N</c>.
-    /// Returns N (≥ 1) when all three are present, else 0.
-    /// </summary>
-    private static int ResolveLineClamp(ComputedStyle style)
-    {
-        if (style.Get(PropertyId.LineClamp) is not CssNumber clamp || clamp.Value < 1)
-        {
-            return 0;
-        }
-
-        if (style.Get(PropertyId.Display) is not CssKeyword { Name: "-webkit-box" })
-        {
-            return 0;
-        }
-
-        if (style.Get(PropertyId.BoxOrient) is not CssKeyword { Name: "vertical" })
-        {
-            return 0;
-        }
-
-        return (int)clamp.Value;
-    }
-
     /// <summary>True when <paramref name="run"/> holds text other than
     /// collapsible white space: a non-white-space character, a preserved
     /// space, or a preserved segment break.</summary>
@@ -4755,9 +5172,9 @@ internal sealed partial class InlineLayout
     }
     private sealed record ImageRun(ImageBox Box) : InlineRun;
     private sealed record AtomicRun(InlineBox Box) : InlineRun;
-    private sealed record LineBreakRun : InlineRun
+    private sealed record LineBreakRun(InlineBox? Box) : InlineRun
     {
-        public static readonly LineBreakRun Instance = new();
+        public static readonly LineBreakRun Instance = new((InlineBox?)null);
     }
 
     /// <summary>Marks where an absolutely positioned box sits in the line.
@@ -4834,7 +5251,7 @@ internal sealed partial class InlineLayout
                 case InlineBox ib when IsLineBreak(ib):
                     if (!inAnnotation)
                     {
-                        runs.Add(LineBreakRun.Instance);
+                        runs.Add(new LineBreakRun(ib));
                     }
                     break;
                 case InlineBox ib when IsAtomicInline(ib):

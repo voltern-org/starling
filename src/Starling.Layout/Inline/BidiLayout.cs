@@ -241,6 +241,13 @@ internal sealed partial class InlineLayout
                 {
                     ChangeEmbedding(part.Box.Parent);
                 }
+                var ellipsis = part.Box is TextBox ellipsisOwner && ellipsisOwner.Fragments[part.Index].GeneratedEllipsis;
+                if (ellipsis)
+                {
+                    // The generated ellipsis sits at the line's end edge, so an
+                    // inline box's bidi override must not reorder or move it.
+                    ChangeEmbedding(null);
+                }
                 var start = _scalars.Count;
                 if (part.Box is TextBox text && text.Fragments[part.Index].Form != VerticalForm.Combined)
                 {
@@ -260,6 +267,10 @@ internal sealed partial class InlineLayout
                     var strong = part.Box is ImageBox && part.Box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
                         && part.Box.Style.Get(PropertyId.UnicodeBidi) is CssKeyword { Name: "embed" or "bidi-override" };
                     Add(!strong ? 0xfffc : part.Box.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" } ? 0x200f : 0x200e, i);
+                }
+                if (ellipsis)
+                {
+                    ChangeEmbedding(part.Box.Parent);
                 }
                 var advance = part.Width;
                 if (i + 1 < _parts.Count && line.Edges is null)

@@ -50,12 +50,12 @@ public static partial class GrammarGenerator
     {
         // CSS Sizing 4 §3 and Compatibility §6: stretch, fit-content and the
         // -webkit-fill-available alias of stretch.
-        ["width"] = "stretch | fit-content | -webkit-fill-available",
-        ["height"] = "stretch | fit-content | -webkit-fill-available",
-        ["min-width"] = "stretch | fit-content | -webkit-fill-available",
-        ["min-height"] = "stretch | fit-content | -webkit-fill-available",
-        ["max-width"] = "stretch | fit-content | -webkit-fill-available",
-        ["max-height"] = "stretch | fit-content | -webkit-fill-available",
+        ["width"] = SizeExtensions,
+        ["height"] = SizeExtensions,
+        ["min-width"] = SizeExtensions,
+        ["min-height"] = SizeExtensions,
+        ["max-width"] = SizeExtensions,
+        ["max-height"] = SizeExtensions,
         // Compatibility §5.1: the legacy flexible box display values.
         ["display"] = "-webkit-box | -webkit-inline-box",
         // CSS Anchor Positioning §4.2 extends only self-alignment.
@@ -71,6 +71,8 @@ public static partial class GrammarGenerator
         ["d"] = "path( <string> )",
     };
 
+    private const string SizeExtensions = "stretch | stretch(<length-percentage [0,∞]>) | fit-content | -webkit-fill-available";
+
     // Specifications whose definitions extend a property with features the
     // engine does not implement; their grammars must not report support.
     private static readonly HashSet<string> IgnoredSpecs = new(StringComparer.Ordinal)
@@ -81,8 +83,13 @@ public static partial class GrammarGenerator
     // Grammars the snapshot lacks, or that Chrome and Firefox narrow.
     private static readonly Dictionary<string, string> Missing = new(StringComparer.Ordinal)
     {
+        // CSS Masking 1 Appendix A also accepts the CSS2 space-separated form.
+        ["clip"] = "auto | rect( [ auto | <length> ]#{4} | [ auto | <length> ]{4} )",
         ["text-transform"] = "none | [ capitalize | uppercase | lowercase ] || full-width || full-size-kana | math-auto",
         ["text-group-align"] = "none | start | end | left | right | center",
+        ["size"] = "<'width'>{1,2}",
+        ["min-size"] = "<'min-width'>{1,2}",
+        ["max-size"] = "<'max-width'>{1,2}",
         // CSS Text 4 §6.3 limits are non-negative in the current grammar.
         ["hyphenate-limit-chars"] = "[ auto | <integer [0,∞]> ]{1,3}",
         ["hyphenate-limit-lines"] = "no-limit | <integer [0,∞]>",
@@ -94,6 +101,8 @@ public static partial class GrammarGenerator
         ["text-shadow"] = "none | [ <color>? && [ <length>{2} [ <length [0,∞]> <length [0,∞]>? ]? ] && inset? ]#",
         ["text-decoration-inset"] = "<length-percentage>{1,2} | auto",
         ["text-emphasis-position"] = "auto | [ over | under ] && [ right | left ]?",
+        // CSS Inline 3 §6.3: a single keyword assigns both edges when valid.
+        ["text-box-edge"] = "auto | [ text | ideographic | ideographic-ink | cap | ex ] [ text | ideographic | ideographic-ink | alphabetic ]? | [ text | ideographic | ideographic-ink | alphabetic ]",
         // CSS Grid 3 renamed flow-tolerance and added explicit lane controls.
         ["fit-tolerance"] = "normal | <length-percentage [0,∞]> | infinite",
         ["grid-lanes"] = "<string> || <'grid-template-columns'> || <'grid-lanes-direction'>",
@@ -118,6 +127,10 @@ public static partial class GrammarGenerator
         ["grid-column-gap"] = "<'column-gap'>",
         // CSS Overflow 3 §3.2: a negative length is invalid.
         ["overflow-clip-margin"] = "<visual-box> || <length [0,∞]>",
+        // CSS Scroll Snap 1 §4.1.1: pair snaps both axes to one area.
+        ["scroll-snap-type"] = "none | [ x | y | block | inline | both | pair ] [ mandatory | proximity ]?",
+        // CSS Box 4 §3.3: the snapshot keeps the withdrawn inline keywords.
+        ["margin-trim"] = "none | block | [ block-start || block-end ]",
         // CSS 2.1 §10.8.1, which Chrome and Firefox follow in place of the
         // CSS Inline 3 longhands.
         ["vertical-align"] = "baseline | sub | super | text-top | text-bottom | middle | top | bottom | <length-percentage>",

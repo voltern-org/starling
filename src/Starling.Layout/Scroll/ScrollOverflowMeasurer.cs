@@ -300,6 +300,7 @@ internal static class ScrollOverflowMeasurer
             reverseX ? ScrollRange.Of(left, 0) : ScrollRange.Of(0, right - viewport.Width),
             reverseY ? ScrollRange.Of(top, 0) : ScrollRange.Of(0, bottom - viewport.Height),
             root is BlockBox block ? block.OverflowPropagation.Overflow : default);
+        ScrollSnap.MeasureFor(root, isRoot: true, store, transforms);
     }
 
     /// <summary>Record one scroll container's scrollport + scrollable overflow.
@@ -332,6 +333,7 @@ internal static class ScrollOverflowMeasurer
 
         var (rangeX, rangeY) = MeasureRanges(box, portW, portH, cacheableInterior, trustCaches, transforms);
         store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
+        ScrollSnap.MeasureFor(box, isRoot: false, store, transforms);
     }
 
     internal static Size OverflowSize(Box.Box box, double width, double height)
@@ -358,7 +360,7 @@ internal static class ScrollOverflowMeasurer
 
             // CSS Overflow 3 §2.2. Include enough padding for end alignment,
             // without adding it a second time to descendant overflow.
-            if (child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
+            if (!child.VisuallySuppressed && child is not TextBox && !Block.BlockLayout.IsOutOfFlow(child.Style))
             {
                 var end = BottomMargin(child);
                 right = Math.Max(right, child.Frame.Right + child.Margin.Right + box.Padding.Horizontal);
@@ -566,7 +568,7 @@ internal static class ScrollOverflowMeasurer
             foreach (var f in fragments)
             {
                 // The insertion caret follows the last glyph and must fit at the maximum offset.
-                var fr = f.X + f.Width + (text.IsControlValue ? TextControlLayout.CaretWidth : 0);
+                var fr = f.X + f.Width - f.HangingWhitespace + (text.IsControlValue ? TextControlLayout.CaretWidth : 0);
                 var fb = f.Y + f.Height;
                 if (fr > right)
                 {
@@ -635,7 +637,7 @@ internal static class ScrollOverflowMeasurer
         Compositor.TransformInputs transforms, ref double right, ref double bottom, ref List<Box.Box>? escapees)
     {
         // A fixed box anchored to the viewport is in no box's scrolling area.
-        if ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0 && child.FixedToViewport)
+        if (child.VisuallySuppressed || ((Classify(child) & ScrollBoxFlags.FixedPosition) != 0 && child.FixedToViewport))
         {
             return;
         }

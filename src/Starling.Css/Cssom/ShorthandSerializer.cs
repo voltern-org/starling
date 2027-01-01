@@ -35,7 +35,9 @@ internal static class ShorthandSerializer
         {
             "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding" => Sides(v[0], v[1], v[2], v[3]),
-            "overflow" or "gap" or "grid-gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
+            "overflow" or "gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
+                or "size" or "min-size" or "max-size"
+                or "scroll-margin-inline" or "scroll-margin-block" or "scroll-padding-inline" or "scroll-padding-block"
                 or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size" =>
@@ -44,8 +46,9 @@ internal static class ShorthandSerializer
             "white-space" => WhiteSpace(v[0], v[1], v[2]),
             "text-align" => TextAlign(v[0], v[1]),
             "text-spacing" => TextSpacing(v[0], v[1]),
+            "text-box" => TextBox(v[0], v[1]),
             "position-try" => PositionTry(v[0], v[1]),
-            "grid-row-gap" or "grid-column-gap" or "color-adjust" => v[0],
+            "color-adjust" => v[0],
             "page-break-before" or "page-break-after" or "page-break-inside" => PageBreak(shorthand, v[0]),
             "border-top" or "border-right" or "border-bottom" or "border-left" or "border-inline-start" or "border-inline-end"
                 or "border-block-start" or "border-block-end" or "outline" or "flex" or "flex-flow" => string.Join(' ', v),
@@ -130,17 +133,21 @@ internal static class ShorthandSerializer
                 return TextAlign(v[0], v[1]);
             case "text-spacing":
                 return TextSpacing(v[0], v[1]);
+            case "text-box":
+                return TextBox(v[0], v[1]);
             case "list-style":
                 return ListStyle(v[0], v[1], v[2]);
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
                 or "scroll-margin" or "scroll-padding":
                 return Sides(v[0], v[1], v[2], v[3]);
-            case "overflow" or "gap" or "grid-gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
+            case "overflow" or "gap" or "place-items" or "place-content" or "place-self" or "overscroll-behavior"
+                or "size" or "min-size" or "max-size"
+                or "scroll-margin-inline" or "scroll-margin-block" or "scroll-padding-inline" or "scroll-padding-block"
                 or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color" or "contain-intrinsic-size":
                 return v[0] == v[1] ? v[0] : $"{v[0]} {v[1]}";
-            case "grid-row-gap" or "grid-column-gap" or "color-adjust":
+            case "color-adjust":
                 return v[0];
             case "page-break-before" or "page-break-after" or "page-break-inside":
                 return PageBreak(shorthand, v[0]);
@@ -192,8 +199,20 @@ internal static class ShorthandSerializer
         switch (shorthand)
         {
             case "margin" or "padding" or "inset" or "border-width" or "border-style" or "border-color"
-                or "scroll-margin" or "scroll-padding":
-                return SplitComponents(value) switch
+                or "scroll-margin" or "scroll-padding" or "scroll-margin-inline" or "scroll-margin-block"
+                or "scroll-padding-inline" or "scroll-padding-block" or "size" or "min-size" or "max-size":
+                var parts = SplitComponents(value);
+                if (shorthand is "size" or "min-size" or "max-size" || shorthand.StartsWith("scroll-", StringComparison.Ordinal))
+                {
+                    for (var i = 0; i < parts.Count; i++)
+                    {
+                        if (parts[i] == "0")
+                        {
+                            parts[i] = "0px";
+                        }
+                    }
+                }
+                return parts switch
                 {
                     [var all] => all,
                     [var vertical, var horizontal] => Sides(vertical, horizontal, vertical, horizontal),
@@ -201,7 +220,7 @@ internal static class ShorthandSerializer
                     [var top, var right, var bottom, var left] => Sides(top, right, bottom, left),
                     _ => value,
                 };
-            case "gap" or "grid-gap" or "place-items" or "place-content" or "place-self"
+            case "gap"
                 or "margin-inline" or "margin-block" or "padding-inline" or "padding-block" or "inset-inline" or "inset-block"
                 or "border-inline-width" or "border-inline-style" or "border-inline-color"
                 or "border-block-width" or "border-block-style" or "border-block-color":
@@ -401,6 +420,15 @@ internal static class ShorthandSerializer
 
     internal static string TextWrap(string mode, string style)
         => style == "auto" ? mode : mode == "wrap" ? style : $"{mode} {style}";
+
+    internal static string TextBox(string trim, string edge) => (trim, edge) switch
+    {
+        ("none", "auto") => "normal",
+        (_, "auto") => trim,
+        ("trim-both", _) => edge,
+        ("none", _) => $"none {edge}",
+        _ => $"{trim} {edge}",
+    };
 
     internal static string TextSpacing(string trim, string autospace) => (trim, autospace) switch
     {

@@ -520,7 +520,12 @@ public static class WindowBinding
             return ComputedStyleDeclaration.Empty();
         }
 
-        var argument = (pseudo as NamedPseudoElementSelector)?.Argument;
+        var argument = pseudo switch
+        {
+            NamedPseudoElementSelector named => named.Argument,
+            ScrollButtonSelector button => button.Direction,
+            _ => null,
+        };
         return new ComputedStyleDeclaration(
             () => HasComputedStyle(realm, element),
             property => StyleHost(realm, element)?.GetComputedPseudoProperty(element, pseudo.Name, argument, property) ?? string.Empty,

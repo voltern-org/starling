@@ -123,6 +123,11 @@ internal sealed partial class PositionLayout
                 }
 
                 var child = parent.Children[index++];
+                if (child.VisuallySuppressed)
+                {
+                    continue;
+                }
+
                 if (child.IsBlockInInline)
                 {
                     (deferred ??= []).Add(child);
@@ -165,6 +170,11 @@ internal sealed partial class PositionLayout
 
     private void ApplyRelativeOffset(Box.Box box, bool includeInlineAncestors)
     {
+        if (box.VisuallySuppressed)
+        {
+            return;
+        }
+
         var props = PropsOf(box);
         if (props.Kind is PositionKind.Relative)
         {
@@ -275,6 +285,11 @@ internal sealed partial class PositionLayout
                 }
 
                 var child = children[i];
+                if (child.VisuallySuppressed)
+                {
+                    continue;
+                }
+
                 var origins = PositionBox(child, frame.Origins, ancestors, root.Style);
                 if (child.Children.Count != 0)
                 {
@@ -658,21 +673,29 @@ internal sealed partial class PositionLayout
 
         // A definite block size can determine a descendant's intrinsic
         // contribution through a percentage height and preferred ratio.
+        // css-sizing-3 §4.2: stretch resolves against the space the insets and
+        // static position leave; a stretch() height fills its own argument.
+        var stretchSpaceX = staticX.Available(leftInset, rightInset, cbDocRect.Width);
+        var stretchSpaceY = staticY.Available(topInset, bottomInset, cbDocRect.Height);
+        var stretchWidth = Math.Max(0, stretchSpaceX - box.Margin.Horizontal - horizontalEdges);
+        var heightValue = box.Style?.Get(PropertyId.Height);
         var contentHeight = ratioSize?.Height
+            ?? BlockLayout.StretchInlineHeight(box, Math.Max(0, stretchSpaceY), cbDocRect.Height, _viewport)
             ?? BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
         if (contentHeight is null && yAxis.Stretch && topInset is { } t && bottomInset is { } b
-            && !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Height)))
+            && !IsIntrinsicKeyword(heightValue))
         {
             contentHeight = Math.Max(0, cbDocRect.Height - t - b - box.Margin.Vertical - verticalEdges);
         }
         if (contentHeight is { } definite)
         {
-            contentHeight = _block.ClampHeight(box, definite, cbDocRect.Height);
+            contentHeight = _block.ClampHeight(box, definite, cbDocRect.Height, Math.Max(0, stretchSpaceY));
         }
 
         var availableWidth = Math.Max(0, cbDocRect.Width - (leftInset ?? 0) - (rightInset ?? 0)
             - box.Margin.Horizontal - horizontalEdges);
         var width = ratioSize?.Width
+            ?? BlockLayout.StretchInlineWidth(box, Math.Max(0, stretchSpaceX), cbDocRect.Width, _viewport)
             ?? BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
             ?? IntrinsicWidth(box, cbDocRect, availableWidth);
         if (width is null)
@@ -690,14 +713,11 @@ internal sealed partial class PositionLayout
             }
             else
             {
-                var space = staticX.Available(leftInset, rightInset, cbDocRect.Width);
-                var stretch = Math.Max(0, space - box.Margin.Horizontal - horizontalEdges);
-                width = box.Style?.Get(PropertyId.Width) is CssKeyword { Name: "stretch" }
-                    ? stretch : Math.Max(ShrinkToFitWidth(box, stretch, cbDocRect.Width, contentHeight), _block.InputContentWidth(box));
+                width = Math.Max(ShrinkToFitWidth(box, stretchWidth, cbDocRect.Width, contentHeight), _block.InputContentWidth(box));
             }
         }
 
-        var contentWidth = _block.ClampWidth(box, width.Value, availableWidth, cbDocRect.Width);
+        var contentWidth = _block.ClampWidth(box, width.Value, availableWidth, cbDocRect.Width, stretchWidth);
         var isTable = Table.TableLayout.IsTable(box);
         if (isTable)
         {
@@ -725,7 +745,7 @@ internal sealed partial class PositionLayout
 
         // CSS 2.1 §10.7. Resolve anchoring and auto margins at the constrained
         // height, including when the insets supplied the tentative height.
-        var constrainedHeight = contentHeight ?? _block.ClampHeight(box, naturalHeight, cbDocRect.Height);
+        var constrainedHeight = contentHeight ?? _block.ClampHeight(box, naturalHeight, cbDocRect.Height, Math.Max(0, stretchSpaceY));
         if (isTable)
         {
             constrainedHeight = Math.Max(constrainedHeight, naturalHeight);

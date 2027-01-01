@@ -43,28 +43,55 @@ public abstract class Box
 
     public Rect Frame { get; internal set; }
 
+    /// <summary>True when a line-clamp clamp point visually suppresses this
+    /// box and its subtree (CSS Overflow 4 §5.3.1). Such boxes are not painted
+    /// and contribute no size or scrollable overflow.</summary>
+    internal bool VisuallySuppressed { get; set; }
+
     /// <summary>Border boxes in flow order, relative to the top-left corner of <see cref="Frame"/>.</summary>
     /// <remarks>Null for a box that has no block fragmentation.</remarks>
     public IReadOnlyList<BlockFragment>? BlockFragments { get; internal set; }
 
     /// <summary>CSS Containment 2 §4 skips the contents of a hidden principal
-    /// box when layout containment applies to that box.</summary>
+    /// box when size containment can apply to that box. Tables, internal table
+    /// boxes and non-atomic inlines cannot take size containment, so they do
+    /// not skip their contents.</summary>
     internal bool SkipsContents(ComputedStyle? style)
-        => style?.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "hidden" } && SupportsLayoutAndPaintContainment(style);
+        => style?.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "hidden" } && SupportsContentVisibility(style);
 
     internal bool HasPaintContainment(ComputedStyle style)
         => (style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" }
             || BoxTransform.ContainsPaint(style.Get(PropertyId.Contain))) && SupportsLayoutAndPaintContainment(style);
 
+    internal bool HasLayoutContainment(ComputedStyle style)
+        => (style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" or "hidden" }
+            || NamesLayout(style.Get(PropertyId.Contain))) && SupportsLayoutAndPaintContainment(style);
+
     internal bool HasLayoutOrPaintContainment(ComputedStyle style)
-        => HasPaintContainment(style) || (NamesLayout(style.Get(PropertyId.Contain)) && SupportsLayoutAndPaintContainment(style));
+        => HasPaintContainment(style) || HasLayoutContainment(style);
 
     private static bool NamesLayout(CssValue? value) => value switch
     {
-        CssKeyword { Name: "layout" } => true,
+        CssKeyword { Name: "layout" or "content" or "strict" } => true,
         CssValueList list => list.Values.Any(NamesLayout),
         _ => false,
     };
+
+    // CSS Containment 2 §3.1, §4: content-visibility applies only where size
+    // containment can apply. Inner display type table, internal table boxes
+    // (including table-cell) and ruby boxes are excluded.
+    private bool SupportsContentVisibility(ComputedStyle style)
+    {
+        if (!SupportsLayoutAndPaintContainment(style))
+        {
+            return false;
+        }
+
+        var display = (style.Get(PropertyId.Display) as CssKeyword)?.Name;
+        return display is null
+            || (display is not ("table" or "inline-table" or "table-cell")
+                && !display.StartsWith("ruby", StringComparison.Ordinal));
+    }
 
     // HTML §15.5.1. Widgets stay atomic even with display:inline.
     internal bool IsFormWidget => Element is { Namespace: Dom.Element.HtmlNamespace,
@@ -199,6 +226,13 @@ public abstract class Box
     // the enclosing block's content coordinates with their text fragments.
     internal double? TextBaseline(bool last, bool horizontalAxis)
     {
+        // CSS Containment 2 §3.3: a layout containment box has no baseline for
+        // alignment with anything outside it.
+        if (Style is { } ownStyle && HasLayoutContainment(ownStyle))
+        {
+            return null;
+        }
+
         var origin = horizontalAxis ? Border.Left + Padding.Left : Border.Top + Padding.Top;
         if (Kind != BoxKind.AnonymousBlock && Block.BlockLayout.IsFlexContainer(Style))
         {
@@ -254,6 +288,11 @@ public abstract class Box
     /// children. Empty when the box separates them from its own margins.</summary>
     internal Block.MarginStrut ChildMarginTop;
     internal Block.MarginStrut ChildMarginBottom;
+
+    /// <summary>True when the child margins below this box's content collapse
+    /// out through its bottom edge, so a parent that trims that edge also
+    /// trims margins inside this box.</summary>
+    internal bool ChildMarginsCollapseOutBottom;
 
     /// <summary>True when no content separates this box's top and bottom
     /// edges, so the children's margins adjoin both.</summary>
@@ -473,6 +512,9 @@ public class InlineBox : Box
 {
     public InlineBox(ComputedStyle? style, Element? element) : base(BoxKind.Inline, style, element) { }
 
+    internal bool StartsInline { get; set; } = true;
+    internal bool EndsInline { get; set; } = true;
+
     /// <summary>
     /// The line fragment geometry of a <c>display:inline</c> box. Null for
     /// an atomic inline and until inline layout places the box.
@@ -646,6 +688,8 @@ public readonly record struct TextFragment(
     internal int VisualOrder { get; init; }
     internal double LeadingAutospace { get; init; }
     internal double HangingEnd { get; init; }
+    internal double HangingWhitespace { get; init; }
+    internal bool GeneratedEllipsis { get; init; }
 }
 
 /// <summary>The border box and slice position of a block continuation.</summary>

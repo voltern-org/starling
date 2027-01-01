@@ -51,6 +51,13 @@ internal static class PropertyGrammar
             return false;
         }
 
+        // Flexbox 1 §7.1: unitless zero is a factor until both factors are present.
+        if (property == "flex" && input is [CssTokenValue { Token.Type: CssTokenType.Number },
+            CssTokenValue { Token.Type: CssTokenType.Number }, CssTokenValue { Token.Type: CssTokenType.Number, Token.Number: not 0 }])
+        {
+            return false;
+        }
+
         return AnchorQueries.Allowed(property, input) && OpenTypeSettings.ValidTags(property, input)
             && new Matcher(input, new Budget(), property).MatchAll(compiled.Node);
     }

@@ -21,6 +21,9 @@ public static partial class PropertyRegistry
     // shorthand. Any other -webkit- name is unknown.
     private static readonly FrozenDictionary<string, string> LegacyAliases = new Dictionary<string, string>
     {
+        ["grid-gap"] = "gap",
+        ["grid-row-gap"] = "row-gap",
+        ["grid-column-gap"] = "column-gap",
         ["-webkit-align-items"] = "align-items",
         ["-webkit-align-content"] = "align-content",
         ["-webkit-align-self"] = "align-self",
@@ -140,6 +143,7 @@ public static partial class PropertyRegistry
         PropertyId.TextShadow,
         PropertyId.TextTransform,
         PropertyId.TextIndent,
+        PropertyId.TextSizeAdjust,
         PropertyId.TextOrientation,
         PropertyId.TextCombineUpright,
         PropertyId.WhiteSpace,
@@ -157,6 +161,7 @@ public static partial class PropertyRegistry
         PropertyId.TabSize,
         PropertyId.WordSpacing,
         PropertyId.LetterSpacing,
+        PropertyId.TextBoxEdge,
         PropertyId.Direction,
         PropertyId.WritingMode,
         PropertyId.Visibility,
@@ -258,11 +263,14 @@ public static partial class PropertyRegistry
     public static IEnumerable<PropertyDeclaration> Parse(CssDeclaration declaration)
         => ParseForOrigin(declaration, userAgent: false);
 
+    internal static IEnumerable<PropertyDeclaration> ParseSpecified(CssDeclaration declaration)
+        => ParseForOrigin(declaration, userAgent: false, specified: true);
+
     // CSS View Transitions 2 reserves the -ua- prefix for UA rules.
     internal static bool ReservedTransitionName(CssValue value)
         => value is CssKeyword keyword && keyword.Ident.StartsWith("-ua-", StringComparison.OrdinalIgnoreCase);
 
-    internal static IEnumerable<PropertyDeclaration> ParseForOrigin(CssDeclaration declaration, bool userAgent, bool preserveFontCalculations = false)
+    internal static IEnumerable<PropertyDeclaration> ParseForOrigin(CssDeclaration declaration, bool userAgent, bool specified = false)
     {
         ArgumentNullException.ThrowIfNull(declaration);
         if (declaration.Name.StartsWith("--", StringComparison.Ordinal))
@@ -314,6 +322,25 @@ public static partial class PropertyRegistry
             declaration = declaration with { Value = normalized };
         }
 
+        // Compatibility Standard §3.4: -webkit-flex and -webkit-inline-flex
+        // are keyword aliases of flex and inline-flex.
+        if (name == "display" && RewriteLegacyFlexDisplay(declaration.Value, out var displayValue))
+        {
+            declaration = declaration with { Value = displayValue };
+        }
+
+        // CSS Overflow 4 §5.1: line-clamp is a shorthand with its own grammar
+        // (webref ships an older definition without the max-lines `auto` form).
+        if (name == "line-clamp")
+        {
+            if (CssLineClamp.TryParse(declaration.Value, declared == "-webkit-line-clamp", out var lineClamp))
+            {
+                yield return new PropertyDeclaration(PropertyId.LineClamp, lineClamp, declaration.Important);
+            }
+
+            yield break;
+        }
+
         // CSS Syntax 3 §8.2: a value that does not match the property's
         // grammar makes the declaration invalid.
         if (!PropertyGrammar.Matches(name, declaration.Value))
@@ -345,7 +372,7 @@ public static partial class PropertyRegistry
                 namedIdentifiers: name is "transition" or "transition-property" or "animation" or "animation-name" or "animation-timeline" or "color-scheme"
                     or "view-transition-name" or "container-name" or "container",
                 preserveCalculations: name is "animation-range" or "animation-range-start" or "animation-range-end"
-                    or "border-image-slice" or "border-image" || (preserveFontCalculations && name == "font"));
+                    or "border-image-slice" or "border-image" || (specified && name == "font"));
         if (values is null)
         {
             yield break;
@@ -358,7 +385,7 @@ public static partial class PropertyRegistry
         {
             yield break;
         }
-        foreach (var parsed in Expand(name, values, declaration.Important))
+        foreach (var parsed in Expand(name, values, declaration.Important, specified))
         {
             yield return name == "font" && parsed.Id == PropertyId.FontFamily
                 ? parsed with { Value = FontShorthandFamily(declaration.Value, values.Count, parsed.Value) }
@@ -428,9 +455,10 @@ public static partial class PropertyRegistry
             PropertyId.MaxWidth or PropertyId.MaxHeight => new CssKeyword("none"),
             PropertyId.InterpolateSize => new CssKeyword("numeric-only"),
             PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft => CssLength.Zero,
+            PropertyId.MarginTrim => new CssKeyword("none"),
             PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft => CssLength.Zero,
             PropertyId.BoxSizing => new CssKeyword("content-box"),
-            PropertyId.OverflowX or PropertyId.OverflowY => new CssKeyword("visible"),
+            PropertyId.OverflowX or PropertyId.OverflowY or PropertyId.OverflowBlock or PropertyId.OverflowInline => new CssKeyword("visible"),
             PropertyId.OverflowClipMargin => CssLength.Zero,
             PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth => new CssLength(3, CssLengthUnit.Px),
             PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle or PropertyId.BorderLeftStyle => new CssKeyword("none"),
@@ -475,6 +503,8 @@ public static partial class PropertyRegistry
             PropertyId.TextAutospaceSize => new CssNumber(0.125),
             PropertyId.HangingPunctuation => new CssKeyword("none"),
             PropertyId.TextDecoration => new CssKeyword("none"),
+            PropertyId.TextBoxTrim => new CssKeyword("none"),
+            PropertyId.TextBoxEdge => new CssKeyword("auto"),
             PropertyId.TextDecorationLine => new CssKeyword("none"),
             PropertyId.TextDecorationStyle => new CssKeyword("solid"),
             PropertyId.TextDecorationColor => new CssKeyword("currentColor"),
@@ -496,6 +526,7 @@ public static partial class PropertyRegistry
             PropertyId.TextShadow => CssTextShadow.None,
             PropertyId.TextTransform => new CssKeyword("none"),
             PropertyId.TextIndent => CssLength.Zero,
+            PropertyId.TextSizeAdjust => new CssKeyword("auto"),
             PropertyId.WhiteSpace => new CssKeyword("normal"),
             PropertyId.WhiteSpaceCollapse => new CssKeyword("collapse"),
             PropertyId.WhiteSpaceTrim => new CssKeyword("none"),
@@ -572,6 +603,7 @@ public static partial class PropertyRegistry
             PropertyId.BackfaceVisibility => new CssKeyword("visible"),
             PropertyId.Filter or PropertyId.BackdropFilter => new CssKeyword("none"),
             PropertyId.MixBlendMode or PropertyId.BackgroundBlendMode => new CssKeyword("normal"),
+            PropertyId.Clip => new CssKeyword("auto"),
             PropertyId.ClipPath or PropertyId.D => new CssKeyword("none"),
             // CSS Shapes 1 §2-§3.
             PropertyId.ShapeOutside => new CssKeyword("none"),
@@ -601,6 +633,10 @@ public static partial class PropertyRegistry
             PropertyId.ScrollSnapType => new CssKeyword("none"),
             PropertyId.ScrollSnapAlign => new CssKeyword("none"),
             PropertyId.ScrollSnapStop => new CssKeyword("normal"),
+            PropertyId.ScrollMarginBlockStart or PropertyId.ScrollMarginBlockEnd
+                or PropertyId.ScrollMarginInlineStart or PropertyId.ScrollMarginInlineEnd => CssLength.Zero,
+            PropertyId.ScrollPaddingBlockStart or PropertyId.ScrollPaddingBlockEnd
+                or PropertyId.ScrollPaddingInlineStart or PropertyId.ScrollPaddingInlineEnd => new CssKeyword("auto"),
             PropertyId.ScrollMarginTop or PropertyId.ScrollMarginRight or PropertyId.ScrollMarginBottom or PropertyId.ScrollMarginLeft => CssLength.Zero,
             PropertyId.ScrollPaddingTop or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft => new CssKeyword("auto"),
             PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY or PropertyId.OverscrollBehaviorInline or PropertyId.OverscrollBehaviorBlock => new CssKeyword("auto"),
@@ -608,6 +644,7 @@ public static partial class PropertyRegistry
             PropertyId.ScrollbarWidth or PropertyId.ScrollbarColor => new CssKeyword("auto"),
             // CSS Overflow 3 §3.2 — scrollbar-gutter initial `auto`.
             PropertyId.ScrollbarGutter => new CssKeyword("auto"),
+            PropertyId.ScrollMarkerGroup => new CssKeyword("none"),
 
             // Forms / UI
             PropertyId.AccentColor or PropertyId.CaretColor => new CssKeyword("auto"),
@@ -722,7 +759,8 @@ public static partial class PropertyRegistry
     private static IEnumerable<PropertyDeclaration> Expand(
         string name,
         List<CssValue> values,
-        bool important)
+        bool important,
+        bool specified)
     {
         if (values.Count == 0)
         {
@@ -740,7 +778,19 @@ public static partial class PropertyRegistry
             yield break;
         }
 
-        foreach (var item in ExpandSwitch(name, values, important))
+        if (name is "size" or "min-size" or "max-size"
+            || name.StartsWith("scroll-padding", StringComparison.Ordinal) || name.StartsWith("scroll-margin", StringComparison.Ordinal))
+        {
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (values[i] is CssNumber { Value: 0 })
+                {
+                    values[i] = CssLength.Zero;
+                }
+            }
+        }
+
+        foreach (var item in ExpandSwitch(name, values, important, specified))
         {
             yield return item;
         }
@@ -769,13 +819,38 @@ public static partial class PropertyRegistry
     // allocates no list of its own.
     private static readonly PropertyId[][] SingleLonghands = [.. All.Select(static id => new[] { id })];
 
+    // CSS Values 4 §5.7: serialization and interpolation need both ratio components.
+    internal static CssValue ExpandRatio(CssValue value) => value is CssNumber or CssCalc
+        ? new CssValueList([value, new CssKeyword("/"), new CssNumber(1)]) : value;
+
     private static IEnumerable<PropertyDeclaration> ExpandSwitch(
         string name,
         List<CssValue> values,
-        bool important)
+        bool important,
+        bool specified)
     {
         switch (name)
         {
+            // CSS Box 4 §3.3: block computes to block-start block-end, and the
+            // shortest equivalent computed value serializes as block.
+            case "margin-trim" when values is [CssKeyword { Name: "block-start" }, CssKeyword { Name: "block-end" }]
+                or [CssKeyword { Name: "block-end" }, CssKeyword { Name: "block-start" }]:
+                yield return new PropertyDeclaration(PropertyId.MarginTrim, new CssKeyword("block"), important);
+                break;
+            case "aspect-ratio" when values.Count > 1:
+                // CSS Values 4 §5.7 requires both components, even for an implicit denominator.
+                if (values[^1] is CssKeyword { Name: "auto" } autoRatio)
+                {
+                    values.RemoveAt(values.Count - 1);
+                    values.Insert(0, autoRatio);
+                }
+                if (values.Count <= 2)
+                {
+                    values.Add(new CssKeyword("/"));
+                    values.Add(new CssNumber(1));
+                }
+                yield return new PropertyDeclaration(PropertyId.AspectRatio, new CssValueList(values), important);
+                break;
             // CSS Images 4 §4.1. The contain constraint is implicit when
             // the scale-down flag stands alone.
             case "object-fit" when values.Count == 2:
@@ -1003,6 +1078,10 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.ViewTimelineName, values[0], important);
                 yield return new PropertyDeclaration(PropertyId.ViewTimelineAxis, values.Count > 1 ? values[1] : new CssKeyword("block"), important);
                 break;
+            // CSS Overflow 5 §3.1.3: either order parses, but the side serializes first.
+            case "scroll-marker-group" when values is [CssKeyword { Name: "links" or "tabs" } mode, var side]:
+                yield return new PropertyDeclaration(PropertyId.ScrollMarkerGroup, new CssValueList([side, mode]), important);
+                break;
             // CSS Sizing 4 §5.2. Each axis has its own optional auto keyword.
             case "contain-intrinsic-size":
                 {
@@ -1151,20 +1230,12 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.FontLanguageOverride, OpenTypeSettings.Language(language), important);
                 break;
 
-            // ---- Gap shorthands ----
+            case "row-gap" or "column-gap" or "flex-basis":
+                yield return new PropertyDeclaration(Names[name], NormalizeZeroLength(values[0]), important);
+                break;
             case "gap":
-                yield return new PropertyDeclaration(PropertyId.RowGap, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.ColumnGap, values.Count > 1 ? values[1] : values[0], important);
-                break;
-            case "grid-gap":
-                yield return new PropertyDeclaration(PropertyId.RowGap, values[0], important);
-                yield return new PropertyDeclaration(PropertyId.ColumnGap, values.Count > 1 ? values[1] : values[0], important);
-                break;
-            case "grid-row-gap":
-                yield return new PropertyDeclaration(PropertyId.RowGap, values[0], important);
-                break;
-            case "grid-column-gap":
-                yield return new PropertyDeclaration(PropertyId.ColumnGap, values[0], important);
+                yield return new PropertyDeclaration(PropertyId.RowGap, NormalizeZeroLength(values[0]), important);
+                yield return new PropertyDeclaration(PropertyId.ColumnGap, NormalizeZeroLength(values[^1]), important);
                 break;
 
             // container: <'container-name'> [ / <'container-type'> ]? (CSS Conditional 5 §5.3)
@@ -1238,16 +1309,20 @@ public static partial class PropertyRegistry
 
             case "align-content" or "align-self" or "align-items"
                 or "justify-content" or "justify-self" or "justify-items":
-                yield return new PropertyDeclaration(Names[name], AlignmentValue(values, 0, values.Count), important);
+                yield return new PropertyDeclaration(Names[name], AlignmentValue(values, 0, values.Count, specified), important);
                 break;
             case "place-content" or "place-items" or "place-self":
                 {
-                    // CSS Align §5.2, §6.4 and §7.4. A position can include
-                    // an overflow modifier or a baseline preference.
-                    var split = values.Count > 1 && (values[0] is CssKeyword { Name: "safe" or "unsafe" or "first" or "last" }
-                        || values[0] is CssKeyword { Name: "baseline" } && values[1] is CssKeyword { Name: "first" or "last" }) ? 2 : 1;
-                    var align = AlignmentValue(values, 0, split);
-                    var justify = split < values.Count ? AlignmentValue(values, split, values.Count)
+                    // In “baseline last baseline” the modifier belongs to the second axis.
+                    var split = values switch
+                    {
+                        [CssKeyword { Name: "safe" or "unsafe" or "first" or "last" }, _, ..] => 2,
+                        [CssKeyword { Name: "baseline" }, CssKeyword { Name: "first" or "last" }, ..]
+                            when values is not [_, _, CssKeyword { Name: "baseline" }] => 2,
+                        _ => 1,
+                    };
+                    var align = AlignmentValue(values, 0, split, specified);
+                    var justify = split < values.Count ? AlignmentValue(values, split, values.Count, specified)
                         : name == "place-content" && values[0] is CssKeyword { Name: "first" or "last" or "baseline" }
                             ? new CssKeyword("start") : align;
                     var ids = ShorthandLonghands[name];
@@ -1257,6 +1332,15 @@ public static partial class PropertyRegistry
                 break;
 
             // ---- Logical: margin/padding 2-value shorthands ----
+            case "size" or "min-size" or "max-size":
+            case "scroll-margin-inline" or "scroll-margin-block" or "scroll-padding-inline" or "scroll-padding-block":
+                var edges = ShorthandLonghands[name];
+                foreach (var item in TwoValue(edges[0], edges[1], values, important))
+                {
+                    yield return item;
+                }
+
+                break;
             case "margin-inline":
                 foreach (var item in TwoValue(PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd, values, important))
                 {
@@ -1537,6 +1621,19 @@ public static partial class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.HangingPunctuation, new CssValueList(values), important);
                 break;
 
+            case "text-box-edge" when !IsCssWideKeyword(values[0]):
+                if (CssTextBox.Edge(values) is { } boxEdge)
+                {
+                    yield return new PropertyDeclaration(PropertyId.TextBoxEdge, boxEdge, important);
+                }
+
+                break;
+
+            case "text-box" when CssTextBox.Shorthand(values) is { } box:
+                yield return new PropertyDeclaration(PropertyId.TextBoxTrim, box.Trim, important);
+                yield return new PropertyDeclaration(PropertyId.TextBoxEdge, box.Edge, important);
+                break;
+
             case "text-transform" when values.Count > 1:
                 values.Sort(static (a, b) => TransformOrder(a).CompareTo(TransformOrder(b)));
                 yield return new PropertyDeclaration(PropertyId.TextTransform, new CssValueList(values), important);
@@ -1669,6 +1766,10 @@ public static partial class PropertyRegistry
                 }
                 break;
 
+            case "clip" when values is [CssFunctionValue { Name: "rect", Arguments: [CssValueList offsets] }]:
+                yield return new PropertyDeclaration(PropertyId.Clip, new CssFunctionValue("rect", offsets.Values), important);
+                break;
+
             // CSS Masking 1 §7 — clip-path: none | <basic-shape> || <geometry-box> | url()
             case "clip-path":
                 {
@@ -1708,11 +1809,14 @@ public static partial class PropertyRegistry
         }
     }
 
-    private static CssValue AlignmentValue(List<CssValue> values, int start, int end)
+    private static CssValue NormalizeZeroLength(CssValue value)
+        => value is CssNumber { Value: 0 } ? CssLength.Zero : value;
+
+    private static CssValue AlignmentValue(List<CssValue> values, int start, int end, bool specified)
     {
         // CSS Align §4.1 defines flex-start and flex-end as legacy aliases.
         // Limit this mapping to positions so custom identifiers keep their names.
-        var position = values[end - 1] switch
+        var position = specified ? values[end - 1] : values[end - 1] switch
         {
             CssKeyword { Name: "flex-start" } => new CssKeyword("flow-start"),
             CssKeyword { Name: "flex-end" } => new CssKeyword("flow-end"),
@@ -1732,7 +1836,7 @@ public static partial class PropertyRegistry
         {
             return values[start];
         }
-        return values[start] is CssKeyword { Name: "baseline" }
+        return values[start] is CssKeyword { Name: "baseline" } || position is CssKeyword { Name: "legacy" }
             ? new CssValueList([position, values[start]])
             : new CssValueList([values[start], position]);
     }
@@ -1774,6 +1878,37 @@ public static partial class PropertyRegistry
 
     private static bool IsCssWideKeyword(CssValue value)
         => value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" or "revert-rule" };
+
+    private static bool RewriteLegacyFlexDisplay(IReadOnlyList<CssComponentValue> value, out IReadOnlyList<CssComponentValue> rewritten)
+    {
+        rewritten = value;
+        List<CssComponentValue>? changed = null;
+        for (var i = 0; i < value.Count; i++)
+        {
+            if (value[i] is not CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } token })
+            {
+                continue;
+            }
+
+            var target = name.Equals("-webkit-flex", StringComparison.OrdinalIgnoreCase) ? "flex"
+                : name.Equals("-webkit-inline-flex", StringComparison.OrdinalIgnoreCase) ? "inline-flex" : null;
+            if (target is null)
+            {
+                continue;
+            }
+
+            changed ??= [.. value];
+            changed[i] = new CssTokenValue(token with { Value = target });
+        }
+
+        if (changed is null)
+        {
+            return false;
+        }
+
+        rewritten = changed;
+        return true;
+    }
 
     private static bool TryRewriteLegacyWebkit(string declared, IReadOnlyList<CssComponentValue> value,
         out IReadOnlyList<CssComponentValue> rewritten)
@@ -2355,12 +2490,6 @@ public static partial class PropertyRegistry
             }
         }
 
-        // single number means flex-grow only; basis becomes 0.
-        if (values.Count == 1 && seenGrow && !seenBasis)
-        {
-            basis = new CssLength(0, CssLengthUnit.Px);
-        }
-
         yield return new PropertyDeclaration(PropertyId.FlexGrow, grow, important);
         yield return new PropertyDeclaration(PropertyId.FlexShrink, shrink, important);
         yield return new PropertyDeclaration(PropertyId.FlexBasis, basis, important);
@@ -2835,6 +2964,9 @@ public static partial class PropertyRegistry
         ["border-color"] = [PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor],
         ["border-radius"] = [PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius, PropertyId.BorderBottomLeftRadius],
         ["overflow"] = [PropertyId.OverflowX, PropertyId.OverflowY],
+        ["size"] = [PropertyId.Width, PropertyId.Height],
+        ["min-size"] = [PropertyId.MinWidth, PropertyId.MinHeight],
+        ["max-size"] = [PropertyId.MaxWidth, PropertyId.MaxHeight],
         ["background"] =
         [
             PropertyId.BackgroundColor, PropertyId.BackgroundImage,
@@ -2854,13 +2986,10 @@ public static partial class PropertyRegistry
         ["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis],
         ["flex-flow"] = [PropertyId.FlexDirection, PropertyId.FlexWrap],
         ["gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
-        ["grid-gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
-        ["grid-row-gap"] = [PropertyId.RowGap],
         ["color-adjust"] = [PropertyId.PrintColorAdjust],
         ["page-break-before"] = [PropertyId.BreakBefore],
         ["page-break-after"] = [PropertyId.BreakAfter],
         ["page-break-inside"] = [PropertyId.BreakInside],
-        ["grid-column-gap"] = [PropertyId.ColumnGap],
         ["container"] = [PropertyId.ContainerName, PropertyId.ContainerType],
         ["grid-template"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
         ["grid-lanes"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas, PropertyId.GridLanesDirection],
@@ -2910,6 +3039,10 @@ public static partial class PropertyRegistry
         ["border-left"] = [PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, PropertyId.BorderLeftColor],
         ["scroll-margin"] = [PropertyId.ScrollMarginTop, PropertyId.ScrollMarginRight, PropertyId.ScrollMarginBottom, PropertyId.ScrollMarginLeft],
         ["scroll-padding"] = [PropertyId.ScrollPaddingTop, PropertyId.ScrollPaddingRight, PropertyId.ScrollPaddingBottom, PropertyId.ScrollPaddingLeft],
+        ["scroll-padding-inline"] = [PropertyId.ScrollPaddingInlineStart, PropertyId.ScrollPaddingInlineEnd],
+        ["scroll-padding-block"] = [PropertyId.ScrollPaddingBlockStart, PropertyId.ScrollPaddingBlockEnd],
+        ["scroll-margin-inline"] = [PropertyId.ScrollMarginInlineStart, PropertyId.ScrollMarginInlineEnd],
+        ["scroll-margin-block"] = [PropertyId.ScrollMarginBlockStart, PropertyId.ScrollMarginBlockEnd],
         ["overscroll-behavior"] = [PropertyId.OverscrollBehaviorX, PropertyId.OverscrollBehaviorY],
         ["outline"] = [PropertyId.OutlineColor, PropertyId.OutlineStyle, PropertyId.OutlineWidth],
         ["mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
@@ -2938,6 +3071,7 @@ public static partial class PropertyRegistry
         ["white-space"] = [PropertyId.WhiteSpaceCollapse, PropertyId.TextWrapMode, PropertyId.WhiteSpaceTrim],
         ["text-align"] = [PropertyId.TextAlignAll, PropertyId.TextAlignLast],
         ["text-spacing"] = [PropertyId.TextSpacingTrim, PropertyId.TextAutospace],
+        ["text-box"] = [PropertyId.TextBoxTrim, PropertyId.TextBoxEdge],
         ["text-decoration"] = [PropertyId.TextDecorationLine, PropertyId.TextDecorationThickness, PropertyId.TextDecorationStyle, PropertyId.TextDecorationColor],
         ["text-decoration-skip"] = [PropertyId.TextDecorationSkipSelf, PropertyId.TextDecorationSkipBox, PropertyId.TextDecorationSkipSpaces, PropertyId.TextDecorationSkipInk],
         ["text-emphasis"] = [PropertyId.TextEmphasisStyle, PropertyId.TextEmphasisColor],
@@ -2962,13 +3096,14 @@ public static partial class PropertyRegistry
     private static readonly FrozenSet<string> LegacyShorthands =
         new[]
         {
-            "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-mask", "color-adjust",
+            "-webkit-mask", "color-adjust",
             "page-break-before", "page-break-after", "page-break-inside",
         }.ToFrozenSet(StringComparer.Ordinal);
 
     // Built with the type, so concurrent first readers share one map.
     private static readonly FrozenDictionary<PropertyId, string[]> ShorthandsByLonghand = ShorthandLonghands
-        .Where(static pair => !LegacyShorthands.Contains(pair.Key))
+        // CSS Sizing 4 excludes size from preferred shorthands because @page uses that name.
+        .Where(static pair => pair.Key != "size" && !LegacyShorthands.Contains(pair.Key))
         .SelectMany(static pair => pair.Value.Select(id => (Longhand: id, Shorthand: pair.Key, pair.Value.Length)))
         .GroupBy(static item => item.Longhand)
         .ToFrozenDictionary(
@@ -3021,13 +3156,13 @@ public static partial class PropertyRegistry
         .. LegacyAliases.Keys.Order(StringComparer.Ordinal),
     ];
 
-    private static bool IsColorLike(CssValue value)
+    internal static bool IsColorLike(CssValue value)
         => value is CssColor or CssColorExpression or CssUnsubstitutedColor or CssKeyword { Name: "currentColor" or "currentcolor" or "transparent" }
             or CssFunctionValue { Name: "rgb" or "rgba" or "hsl" or "hsla" or "hwb" or "lab" or "lch" or "oklab" or "oklch" or "color" }
             || (value is CssFunctionValue { Name: "light-dark" } && CssColorExpression.IsColor(value))
             || (value is CssKeyword { Name: var keyword } && SystemColors.TryGet(keyword, out _));
 
-    private static bool IsBorderStyle(CssValue value)
+    internal static bool IsBorderStyle(CssValue value)
         => value is CssKeyword { Name: "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" };
 
     private static string ToCssName(PropertyId id)

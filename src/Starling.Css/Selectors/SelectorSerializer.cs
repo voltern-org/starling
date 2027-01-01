@@ -167,6 +167,9 @@ public static class SelectorSerializer
                 }
                 sb.Append(')');
                 break;
+            case ScrollButtonSelector button:
+                sb.Append("::scroll-button(").Append(button.Direction).Append(')');
+                break;
             case PseudoElementSelector element:
                 AppendIdent(sb.Append("::"), element.Name);
                 break;

@@ -222,6 +222,20 @@ internal sealed partial class InlineLayout
             segments.Add(segment);
         }
         CollapseBaseSpaces(segments);
+        foreach (var item in segments)
+        {
+            foreach (var cell in item.Bases.Cells)
+            {
+                TrimCellSpacing(cell);
+            }
+            foreach (var level in item.Levels)
+            {
+                foreach (var cell in level.Cells)
+                {
+                    TrimCellSpacing(cell);
+                }
+            }
+        }
         return segments;
 
         void AppendContainer(LayoutBox box, RubyLevel level, string role)
@@ -447,10 +461,11 @@ internal sealed partial class InlineLayout
             var length = StringInfo.GetNextTextElementLength(content.AsSpan(i));
             Rune.DecodeFromUtf16(content.AsSpan(i), out var rune, out _);
             var space = rune.Value == '\t' || Rune.IsSeparator(rune);
-            if (space || LineBreakRules.IsIdeographic(rune.Value))
+            var ideograph = LineBreakRules.IsIdeographic(rune.Value);
+            if (space || ideograph || rune.IsBmp && FullWidthPunctuation((char)rune.Value))
             {
                 Add(start, i, false, false);
-                Add(i, i + length, space, !space);
+                Add(i, i + length, space, !space && ideograph);
                 start = i + length;
             }
             i += length;
@@ -481,11 +496,113 @@ internal sealed partial class InlineLayout
             }
             cell.FlushSpace();
             var advance = value == "\t"
-                ? TabAdvance(origin + cell.Width, ResolveTabSize(style, size, _lineStates.Peek().ContainerStyle), size, font)
+                ? TabAdvance(origin + cell.Width, ResolveTabSize(style, size, _lineStates.Peek().ContainerStyle), size, font, UsesUprightGlyphs(style))
                 : shaped.Advance + (space ? word : 0);
             cell.Append(new RubyPart(text, value, shaped, cell.Width, advance, space, ideograph));
         }
     }
+
+    // CSS Text 4 §8.6: fullwidth punctuation inside a ruby cell collapses
+    // against its neighbors just as it does at the base level of the line.
+    private void TrimCellSpacing(RubyCell cell)
+    {
+        if (cell.Parts.Count == 0)
+        {
+            return;
+        }
+        var trim = new bool[cell.Parts.Count];
+        for (var i = 0; i + 1 < cell.Parts.Count; i++)
+        {
+            if (!TryCodePoint(cell.Parts[i], last: true, out var left)
+                || !TryCodePoint(cell.Parts[i + 1], last: false, out var right))
+            {
+                continue;
+            }
+            var flags = PunctuationPair(left, right, DotConvention(cell.Parts[i].Owner));
+            if ((flags & Punctuation.TrimPrevious) != 0 && CanTrimPunctuation(cell.Parts[i]))
+            {
+                trim[i] = true;
+            }
+            if ((flags & Punctuation.TrimCurrent) != 0 && CanTrimPunctuation(cell.Parts[i + 1]))
+            {
+                trim[i + 1] = true;
+            }
+        }
+        var shrunk = 0d;
+        List<(double Left, double Delta)>? removed = null;
+        for (var i = 0; i < cell.Parts.Count; i++)
+        {
+            var part = cell.Parts[i];
+            var original = part.Left;
+            if (shrunk != 0)
+            {
+                part = part with { Left = part.Left - shrunk };
+            }
+            if ((trim[i] || part.Owner.Style?.Get(PropertyId.TextSpacingTrim) is CssKeyword { Name: "trim-all" })
+                && CanTrimPunctuation(part))
+            {
+                var size = ResolveFontSize(part.Owner.Style);
+                var shaped = HalfWidthShape(part.Text, part.Width, size, ResolveFontSpec(part.Owner.Style),
+                    ResolveSpacing(part.Owner.Style, PropertyId.LetterSpacing, size));
+                if (shaped is not null && shaped.Advance < part.Width)
+                {
+                    var delta = part.Width - shaped.Advance;
+                    part = part with { Shaped = shaped, Width = shaped.Advance };
+                    (removed ??= []).Add((original, delta));
+                    shrunk += delta;
+                }
+            }
+            cell.Parts[i] = part;
+        }
+        if (shrunk == 0)
+        {
+            return;
+        }
+        cell.Width = Math.Max(0, cell.Width - shrunk);
+        if (cell.Nested is not null)
+        {
+            for (var i = 0; i < cell.Nested.Count; i++)
+            {
+                var (column, left) = cell.Nested[i];
+                var shift = 0d;
+                foreach (var (trimmedLeft, delta) in removed!)
+                {
+                    if (trimmedLeft < left)
+                    {
+                        shift += delta;
+                    }
+                }
+                if (shift != 0)
+                {
+                    cell.Nested[i] = (column, left - shift);
+                }
+            }
+        }
+    }
+
+    private static bool TryCodePoint(RubyPart part, bool last, out int code)
+    {
+        if (part.Text.Length == 0)
+        {
+            code = 0;
+            return false;
+        }
+        Rune rune;
+        if (last)
+        {
+            Rune.DecodeLastFromUtf16(part.Text.AsSpan(), out rune, out _);
+        }
+        else
+        {
+            Rune.DecodeFromUtf16(part.Text.AsSpan(), out rune, out _);
+        }
+        code = rune.Value;
+        return true;
+    }
+
+    private static bool CanTrimPunctuation(RubyPart part)
+        => part.Text.Length == 1 && part.Text[0] != '\u3000' && FullWidthPunctuation(part.Text[0])
+            && part.Owner.Style?.Get(PropertyId.TextSpacingTrim) is not CssKeyword { Name: "space-all" };
 
     // The fixed-width child participates in ruby alignment as one unit.
     // Its own content is aligned within its content box first.

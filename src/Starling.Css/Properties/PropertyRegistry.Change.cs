@@ -31,6 +31,7 @@ public static partial class PropertyRegistry
     public static PropertyChange ChangeOf(PropertyId id) => id switch
     {
         PropertyId.Display or PropertyId.Position or PropertyId.Float or PropertyId.OverflowX or PropertyId.OverflowY
+        or PropertyId.OverflowBlock or PropertyId.OverflowInline
         or PropertyId.TextTransform or PropertyId.WhiteSpace or PropertyId.ColumnCount or PropertyId.ColumnWidth
         or PropertyId.ColumnSpan or PropertyId.Contain or PropertyId.ContentVisibility or PropertyId.ContainerType
         or PropertyId.Appearance or PropertyId.WhiteSpaceCollapse or PropertyId.WhiteSpaceTrim or PropertyId.Content or PropertyId.ListStyleType
@@ -40,7 +41,7 @@ public static partial class PropertyRegistry
         PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left or PropertyId.Clear
         or PropertyId.Width or PropertyId.MinWidth or PropertyId.MaxWidth or PropertyId.Height or PropertyId.MinHeight
         or PropertyId.MaxHeight or PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom
-        or PropertyId.MarginLeft or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom
+        or PropertyId.MarginLeft or PropertyId.MarginTrim or PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom
         or PropertyId.PaddingLeft or PropertyId.BoxSizing or PropertyId.OverflowClipMargin or PropertyId.FieldSizing
         or PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth
         or PropertyId.BorderLeftWidth or PropertyId.FontFamily or PropertyId.FontSize or PropertyId.FontStretch
@@ -81,11 +82,13 @@ public static partial class PropertyRegistry
         or PropertyId.BoxOrient or PropertyId.FontOpticalSizing or PropertyId.TableLayout or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.BorderCollapse
         or PropertyId.BoxDecorationBreak or PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle
         or PropertyId.FontSynthesisSmallCaps or PropertyId.FontSynthesisPosition or PropertyId.FontSizeAdjust
+        or PropertyId.TextSizeAdjust
         or PropertyId.FontVariantLigatures or PropertyId.FontVariantCaps or PropertyId.FontVariantAlternates
         or PropertyId.FontVariantNumeric or PropertyId.FontVariantEastAsian or PropertyId.FontVariantPosition
         or PropertyId.FontVariantEmoji or PropertyId.FontLanguageOverride
         or PropertyId.TextEmphasis or PropertyId.TextEmphasisStyle or PropertyId.TextEmphasisPosition or PropertyId.TextEmphasisSkip
         or PropertyId.RubyAlign or PropertyId.RubyMerge or PropertyId.RubyPosition or PropertyId.RubyOverhang
+        or PropertyId.TextBoxTrim or PropertyId.TextBoxEdge
             => PropertyChange.Layout,
         PropertyId.ZIndex or PropertyId.BorderTopStyle or PropertyId.BorderRightStyle or PropertyId.BorderBottomStyle
         or PropertyId.BorderLeftStyle or PropertyId.BorderTopColor or PropertyId.BorderRightColor
@@ -101,7 +104,7 @@ public static partial class PropertyRegistry
         or PropertyId.TransformBox or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate
         or PropertyId.Perspective or PropertyId.PerspectiveOrigin or PropertyId.TransformStyle
         or PropertyId.BackfaceVisibility or PropertyId.Filter or PropertyId.BackdropFilter or PropertyId.MixBlendMode
-        or PropertyId.BackgroundBlendMode or PropertyId.ClipPath or PropertyId.MaskImage or PropertyId.MaskPosition
+        or PropertyId.BackgroundBlendMode or PropertyId.Clip or PropertyId.ClipPath or PropertyId.MaskImage or PropertyId.MaskPosition
         or PropertyId.MaskSize or PropertyId.MaskRepeat or PropertyId.MaskClip or PropertyId.MaskOrigin
         or PropertyId.MaskComposite or PropertyId.MaskMode or PropertyId.WillChange or PropertyId.Isolation
         or PropertyId.ScrollbarColor or PropertyId.AccentColor or PropertyId.CaretColor or PropertyId.ColorScheme
@@ -126,10 +129,16 @@ public static partial class PropertyRegistry
         or PropertyId.FloodOpacity or PropertyId.BorderImageSource or PropertyId.BorderImageSlice
         or PropertyId.BorderImageWidth or PropertyId.BorderImageOutset or PropertyId.BorderImageRepeat
             => PropertyChange.Paint,
-        PropertyId.ScrollBehavior or PropertyId.ScrollSnapType or PropertyId.ScrollSnapAlign
+        PropertyId.ScrollSnapType or PropertyId.ScrollSnapAlign
         or PropertyId.ScrollSnapStop or PropertyId.ScrollMarginTop or PropertyId.ScrollMarginRight
         or PropertyId.ScrollMarginBottom or PropertyId.ScrollMarginLeft or PropertyId.ScrollPaddingTop
         or PropertyId.ScrollPaddingRight or PropertyId.ScrollPaddingBottom or PropertyId.ScrollPaddingLeft
+        or PropertyId.ScrollMarginBlockStart or PropertyId.ScrollMarginBlockEnd
+        or PropertyId.ScrollMarginInlineStart or PropertyId.ScrollMarginInlineEnd
+        or PropertyId.ScrollPaddingBlockStart or PropertyId.ScrollPaddingBlockEnd
+        or PropertyId.ScrollPaddingInlineStart or PropertyId.ScrollPaddingInlineEnd
+            => PropertyChange.Layout,
+        PropertyId.ScrollBehavior
         or PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY or PropertyId.OverscrollBehaviorInline
         or PropertyId.OverscrollBehaviorBlock or PropertyId.PointerEvents
         or PropertyId.UserSelect or PropertyId.Cursor or PropertyId.TransitionProperty
@@ -141,6 +150,7 @@ public static partial class PropertyRegistry
         or PropertyId.AnimationRangeEnd or PropertyId.ScrollTimelineName or PropertyId.ScrollTimelineAxis
         or PropertyId.ViewTimelineName or PropertyId.ViewTimelineAxis or PropertyId.ViewTimelineInset
         or PropertyId.TimelineScope or PropertyId.InterpolateSize
+        or PropertyId.ScrollMarkerGroup
             => PropertyChange.None,
     };
 #pragma warning restore CS8524

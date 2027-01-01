@@ -515,6 +515,11 @@ public static class BoxHitTester
             return null;
         }
 
+        if (ClipRect(box, frameX, frameY, query.Frame) is { } clip && !clip.Contains(query.X, query.Y))
+        {
+            return null;
+        }
+
         if (FindOwnContentHit(box, query, frameX, frameY) is not { } hit)
         {
             return null;
@@ -653,7 +658,7 @@ public static class BoxHitTester
     /// <see cref="Parent"/> is the chain that applies to <see cref="Box"/>.
     /// </summary>
     /// <see cref="Border"/> rounded by <see cref="Radii"/> is the box's own clip.
-    internal sealed record HitFrame(Box Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent)
+    internal sealed record HitFrame(Box? Box, Rect Clip, Rect Border, CornerRadii Radii, double ScrollX, double ScrollY, HitFrame? Parent)
     {
         public ClipShape? FragmentClip { get; init; }
     }
@@ -687,7 +692,7 @@ public static class BoxHitTester
     private static HitState Escape(Box box, HitState state)
     {
         var (x, y, frame) = state;
-        while (frame is not null && (box.FixedToViewport || BoxCoordinates.Escapes(box, frame.Box)))
+        while (frame?.Box is { } ancestor && (box.FixedToViewport || BoxCoordinates.Escapes(box, ancestor)))
         {
             x += frame.ScrollX;
             y += frame.ScrollY;
@@ -700,8 +705,23 @@ public static class BoxHitTester
     private static HitState EnterChildren(Box box, HitState received, TransformInputs frame)
     {
         var state = Escape(box, received);
-        return ContentState(box, state.OriginX + box.Frame.X, state.OriginY + box.Frame.Y, state.Clips, frame);
+        var x = state.OriginX + box.Frame.X;
+        var y = state.OriginY + box.Frame.Y;
+        var clips = state.Clips;
+        if (ClipRect(box, x, y, frame) is { } shape)
+        {
+            var bounds = shape.BoundingBox;
+            var clip = clips is null ? bounds : Intersect(clips.Clip, bounds);
+            clips = new HitFrame(null, clip, bounds, CornerRadii.None, 0, 0, clips) { FragmentClip = shape };
+        }
+
+        return ContentState(box, x, y, clips, frame);
     }
+
+    private static ClipShape? ClipRect(Box box, double x, double y, TransformInputs frame)
+        => box.Kind is not BoxKind.AnonymousBlock && frame.StyleOf(box) is { } style && style.Get(PropertyId.Clip) is CssFunctionValue
+            ? ClipShape.FromStyle(style, box.Element, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Margin, box.Border, box.Padding)
+            : null;
 
     /// <summary>
     /// The state for a box's content area. `overflow` other than `visible`
@@ -880,7 +900,7 @@ public static class BoxHitTester
         {
             for (var clip = from; clip is not null; clip = clip.Parent)
             {
-                if (clip.Box.Element is { } scroller && styleOf(clip.Box) is { } style && BoxCoordinates.ScrollsOverflow(style))
+                if (clip.Box?.Element is { } scroller && styleOf(clip.Box) is { } style && BoxCoordinates.ScrollsOverflow(style))
                 {
                     into.Add(scroller);
                 }

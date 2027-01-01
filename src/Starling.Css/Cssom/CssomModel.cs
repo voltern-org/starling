@@ -177,7 +177,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             DeclarationContext.Keyframe => !IsIgnoredInKeyframe(name) && IsValidProperty(declaration),
             DeclarationContext.FontFace => PropertyGrammar.MatchesDescriptor("@font-face", name, declaration.Value),
             DeclarationContext.Page => !TreeCounting.Contains(declaration.Value)
-                && (PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || IsValidProperty(declaration)),
+                && (PropertyGrammar.MatchesDescriptor("@page", name, declaration.Value) || name != "size" && IsValidProperty(declaration)),
             _ => false,
         };
     }
@@ -391,6 +391,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = name == "grid-auto-flow" ? GridPlacement.AutoFlow(placement) : GridPlacement.Line(placement, declaration.Value);
         }
+        if (name == "line-clamp" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssLineClamp lineClamp)
+        {
+            text = lineClamp.Serialize(includeLegacy: declared == "line-clamp");
+        }
         if (name == "d" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssPathShape path)
         {
             text = path.ToString();
@@ -398,6 +402,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         else if (name is "quotes" or "text-justify" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssKeyword keyword)
         {
             text = keyword.Name;
+        }
+        else if (name is "text-box-edge" or "text-box-trim" && !PropertyRegistry.IsCssWideKeyword(text)
+            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } textBox and not CssPendingSubstitution)
+        {
+            text = ValueText(textBox);
         }
         else if (name == "hyphenate-limit-chars" && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is CssValueList limits
             && !text.Contains('('))
@@ -416,16 +425,16 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         {
             text = ValueText(variant);
         }
-        else if (name is "align-content" or "align-items" or "align-self" or "justify-items" or "justify-self"
-            && text.Contains("baseline", StringComparison.OrdinalIgnoreCase)
-            && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } baseline and not CssPendingSubstitution)
+        else if (name is "align-content" or "align-items" or "align-self" or "justify-items" or "justify-self" or "justify-content"
+            or "row-gap" or "column-gap" or "flex-basis" or "flex-wrap" && !text.Contains('(')
+            && PropertyRegistry.ParseSpecified(declaration).FirstOrDefault()?.Value is { } specifiedValue)
         {
-            text = ValueText(baseline);
+            text = ValueText(specifiedValue);
         }
-        else if (name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang" or "display"
+        else if (name is "ruby-align" or "ruby-position" or "ruby-merge" or "ruby-overhang" or "display" or "aspect-ratio" or "scroll-marker-group" or "margin-trim"
             && PropertyRegistry.Parse(declaration).FirstOrDefault()?.Value is { } layout and not CssPendingSubstitution)
         {
-            text = Cascade.ComputedStyle.ToCssText(layout);
+            text = Cascade.ComputedStyle.ToCssText(name == "aspect-ratio" ? PropertyRegistry.ExpandRatio(layout) : layout);
         }
         else if (name == "text-shadow")
         {
@@ -452,13 +461,17 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             text = text["ex-height ".Length..];
         }
 
+        if (_context == DeclarationContext.Page && name == "size")
+        {
+            return Single(declared, null);
+        }
         if (!PropertyRegistry.TryGetLonghands(name, out var grammar))
         {
             return PropertyRegistry.TryGetPropertyId(name, out var id) ? Single(LonghandNames[(int)id], id) : Single(declared, null);
         }
 
         var values = new Dictionary<PropertyId, CssValue>();
-        foreach (var parsed in PropertyRegistry.ParseForOrigin(declaration, userAgent: false, preserveFontCalculations: true))
+        foreach (var parsed in PropertyRegistry.ParseSpecified(declaration))
         {
             if (!IsShorthandId[(int)parsed.Id])
             {
@@ -516,6 +529,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         if (longhands[0].Value is CssPendingSubstitution)
         {
             return new Source(written, name, text, [.. longhands]);
+        }
+
+        if (name == "gap" && !text.Contains('('))
+        {
+            text = longhands[0].Text == longhands[1].Text ? longhands[0].Text : $"{longhands[0].Text} {longhands[1].Text}";
         }
 
         if (name is "inset-inline" or "inset-block" && (longhands[0].Value is CssNumber || longhands[1].Value is CssNumber))
@@ -738,7 +756,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
     private bool IsShorthand(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IReadOnlyList<PropertyId>? longhands)
     {
         longhands = null;
-        return _context != DeclarationContext.FontFace && !IsCustom(key) && PropertyRegistry.TryGetLonghands(key, out longhands);
+        return _context != DeclarationContext.FontFace && !(_context == DeclarationContext.Page && key == "size")
+            && !IsCustom(key) && PropertyRegistry.TryGetLonghands(key, out longhands);
     }
 
     public override int Count => Current.Entries.Count;
@@ -868,7 +887,8 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
         }
 
         // Its own text keeps what a longhand's value does not, such as a color name.
-        if (own is not null && name is not ("font-variant" or "font-synthesis" or "text-decoration" or "text-emphasis")
+        if (own is not null && name is not ("font-variant" or "font-synthesis" or "text-decoration" or "text-emphasis"
+            or "text-box" or "place-items" or "place-content" or "place-self" or "flex-flow")
             && (name != "font" || PropertyRegistry.IsSystemFontKeyword(own.Text)))
         {
             return own.Text;
@@ -1199,7 +1219,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
             if (longhand.Id is not { } id || longhand.Value is not { } value || longhand.Text.Length == 0
                 || new CssParser($"{longhand.Name}: {longhand.Text}").ParseDeclarationList() is not [var parsed]
-                || PropertyRegistry.Parse(parsed).FirstOrDefault(declared => declared.Id == id) is not { } single
+                || PropertyRegistry.ParseSpecified(parsed).FirstOrDefault(declared => declared.Id == id) is not { } single
                 || (!longhand.Reset && !PropertyRegistry.IsCssWideKeyword(longhand.Text)
                     && !CssValueEquality.DeepEquals(single.Value, value) && ValueText(single.Value) != longhand.Text))
             {

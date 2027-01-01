@@ -942,6 +942,7 @@ public sealed partial class DisplayListBuilder
             }
             else
             {
+                state = ApplyClipRect(step.Box, state, styleOverride);
                 open = SwitchClips(list, open, state.Clips);
                 var start = list.Items.Count;
                 if (records is not null)
@@ -1023,8 +1024,27 @@ public sealed partial class DisplayListBuilder
     /// <summary>The state for <paramref name="box"/>'s content box, with its overflow clip and scroll offset.</summary>
     private PaintState EnterChildren(Box box, PaintState received, Func<Box, ComputedStyle?>? styleOverride)
     {
-        var state = Escape(box, received);
+        var state = ApplyClipRect(box, Escape(box, received), styleOverride);
         return ContentState(box, state.OriginX + box.Frame.X, state.OriginY + box.Frame.Y, state, styleOverride);
+    }
+
+    // Unlike clip-path, clip does not create a stacking context. Carry it across separate paint steps.
+    private static PaintState ApplyClipRect(Box box, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        var style = EffectiveStyle(box, styleOverride);
+        if (style?.Get(PropertyId.Clip) is not CssFunctionValue || box.Kind is BoxKind.AnonymousBlock)
+        {
+            return state;
+        }
+
+        var bounds = new Rect(state.OriginX + box.Frame.X, state.OriginY + box.Frame.Y, box.Frame.Width, box.Frame.Height);
+        if (ClipShape.FromStyle(style, box.Element, bounds, box.Margin, box.Border, box.Padding) is not { } clip)
+        {
+            return state;
+        }
+
+        var clips = new ClipFrame(null, state.Clips, null, CornerRadii.None, 0, 0, state.Cull) { FragmentClip = clip };
+        return state with { Clips = clips };
     }
 
     /// <summary>

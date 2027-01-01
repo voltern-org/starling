@@ -1,10 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Layout.Box;
 
 namespace Starling.Layout.Block;
 
 internal static class BlockFragmentation
 {
+    // CSS Break 3 §3.1.1: a break on the first or last in-flow child
+    // propagates to its container. Flex lines and grid rows apply this to
+    // their items before propagating outward.
+    internal static ColumnLayout.Break OuterBreak(Box.Box box, PropertyId property)
+    {
+        var value = ColumnLayout.BreakValue(box, property);
+        var before = property == PropertyId.BreakBefore;
+        while (box is BlockBox && value != ColumnLayout.Break.Forced)
+        {
+            // A nested column container handles its own column breaks.
+            if (box.Style is { } style && (style.Get(PropertyId.ColumnCount) is CssNumber
+                || style.Get(PropertyId.ColumnWidth) is not CssKeyword { Name: "auto" }))
+            {
+                break;
+            }
+
+            BlockBox? edge = null;
+            var children = box.Children;
+            for (var i = 0; i < children.Count; i++)
+            {
+                var child = children[before ? i : children.Count - 1 - i];
+                if (BlockLayout.IsOutOfFlow(child.Style) || BlockLayout.IsFloat(child.Style))
+                {
+                    continue;
+                }
+
+                edge = child as BlockBox;
+                break;
+            }
+
+            if (edge is null)
+            {
+                break;
+            }
+
+            box = edge;
+            var propagated = ColumnLayout.BreakValue(box, property);
+            value = propagated > value ? propagated : value;
+        }
+
+        return value;
+    }
+
     // Child frames use the content origin. A fragment offset uses the original border origin.
     internal static void ProjectChildren(Box.Box box, IReadOnlyList<BlockFragment> parts)
     {

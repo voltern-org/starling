@@ -1993,11 +1993,12 @@ public sealed partial class StyleEngine
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(elementStyle);
 
-        var context = PseudoContext(baseContext ?? InteractionContext ?? SelectorMatchContext.Default, pseudo, argument);
+        var context = PseudoContext(baseContext ?? InteractionContext ?? SelectorMatchContext.Default, pseudo, argument, elementStyle);
         return Compute(element, parentStyle: elementStyle, element.GetRootNode(default) as ShadowRoot, context, sharing: null);
     }
 
-    private static SelectorMatchContext PseudoContext(SelectorMatchContext b, PseudoElement pseudo, string? argument, PseudoElement? origin = null)
+    private static SelectorMatchContext PseudoContext(
+        SelectorMatchContext b, PseudoElement pseudo, string? argument, ComputedStyle? elementStyle, PseudoElement? origin = null)
         => new()
         {
             HoveredElement = b.HoveredElement,
@@ -2011,6 +2012,8 @@ public sealed partial class StyleEngine
             PseudoElement = pseudo,
             PseudoOrigin = origin,
             PseudoElementArgument = argument ?? b.PseudoElementArgument,
+            WritingMode = (elementStyle?.Get(PropertyId.WritingMode) as CssKeyword)?.Name,
+            Direction = (elementStyle?.Get(PropertyId.Direction) as CssKeyword)?.Name,
             PseudoElementClasses = b.PseudoElementClasses,
             PseudoElementIsOnlyChild = b.PseudoElementIsOnlyChild,
             PseudoElementIsCurrent = b.PseudoElementIsCurrent,
@@ -2030,7 +2033,7 @@ public sealed partial class StyleEngine
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(elementStyle);
 
-        var pseudoContext = PseudoContext(baseContext ?? InteractionContext ?? SelectorMatchContext.Default, pseudo, null);
+        var pseudoContext = PseudoContext(baseContext ?? InteractionContext ?? SelectorMatchContext.Default, pseudo, null, elementStyle);
         var tree = element.GetRootNode(default) as ShadowRoot;
         return HasMatchingPseudoContentDeclaration(element, pseudo, tree, pseudoContext)
             ? Compute(element, parentStyle: elementStyle, tree, pseudoContext, sharing: null)
@@ -2057,13 +2060,19 @@ public sealed partial class StyleEngine
         {
             throw new ArgumentOutOfRangeException(nameof(origin));
         }
-        var context = PseudoContext(InteractionContext ?? SelectorMatchContext.Default, PseudoElement.Marker, null, origin);
+        var context = PseudoContext(InteractionContext ?? SelectorMatchContext.Default, PseudoElement.Marker, null, originStyle, origin);
         return Compute(element, originStyle, element.GetRootNode(default) as ShadowRoot, context, sharing: null);
     }
 
     private static readonly CssKeyword NoGeneratedContent = new("none");
 
     private static readonly CssKeyword OutsideMarkerDisplay = new("inline-block");
+    private static readonly CssKeyword NormalJustification = new("normal");
+
+    // CSS Align 3 §7.1: only legacy alignment passes through a bare legacy value.
+    internal static CssValue LegacyJustification(ComputedStyle? parentStyle)
+        => parentStyle?.Get(PropertyId.JustifyItems) is CssValueList { Values: [CssKeyword { Name: "legacy" }, _] } alignment
+            ? alignment : NormalJustification;
 
     /// <summary><paramref name="style"/> with every property a marker does
     /// not accept reset to what it inherits from <paramref name="itemStyle"/>
@@ -2813,6 +2822,11 @@ public sealed partial class StyleEngine
             }
         }
 
+        if (values[(int)PropertyId.JustifyItems] is CssKeyword { Name: "legacy" })
+        {
+            values[(int)PropertyId.JustifyItems] = LegacyJustification(parentStyle);
+        }
+
         // Resolve logical parent alignment in the parent's writing direction.
         if (values[(int)PropertyId.TextAlignAll] is CssKeyword { Name: "match-parent" })
         {
@@ -2893,6 +2907,7 @@ public sealed partial class StyleEngine
             values[(int)PropertyId.Color] = colorExpression.Compute(lengthContext, parentStyle?.GetColor(PropertyId.Color) ?? CssColor.Black);
         }
 
+        AdjustLegacyLineClampDisplay(values);
         var inlinifiesChildren = AdjustRubyDisplay(values, parentStyle);
         if (values[(int)PropertyId.Display] is not CssKeyword { Name: "grid-lanes" or "inline-grid-lanes" })
         {
@@ -2961,6 +2976,28 @@ public sealed partial class StyleEngine
         return shareable && !readsContainer && !readsSiblings ? sharing!.AddMatched(matched.ToStored(), style) : style;
     }
 
+    // CSS Overflow 4 §5.3: a box with a clamping continue value and a
+    // vertical -webkit-box-orient computes -webkit-box / -webkit-inline-box
+    // display as a block container (flow-root / inline-block).
+    private static void AdjustLegacyLineClampDisplay(CssValue[] values)
+    {
+        if (values[(int)PropertyId.LineClamp] is not CssLineClamp
+            || values[(int)PropertyId.BoxOrient] is not CssKeyword { Name: "vertical" }
+            || values[(int)PropertyId.Display] is not CssKeyword display)
+        {
+            return;
+        }
+
+        if (display.Name == "-webkit-box")
+        {
+            values[(int)PropertyId.Display] = new CssKeyword("flow-root");
+        }
+        else if (display.Name == "-webkit-inline-box")
+        {
+            values[(int)PropertyId.Display] = new CssKeyword("inline-block");
+        }
+    }
+
     // CSS Display 3 §2.7, CSS Ruby 1 §§2 and 3. Ruby establishes an
     // inline-only context. A block flow box keeps its own formatting
     // context as an inline-block, which ends the constraint.
@@ -3005,11 +3042,13 @@ public sealed partial class StyleEngine
     }
 
     // The properties whose length has the range [0, ∞] in CSS Sizing 3,
-    // CSS Box 4, CSS Flexbox 1, CSS Box Alignment 3, CSS Grid 3 and SVG 2.
+    // CSS Box 4, CSS Flexbox 1, CSS Box Alignment 3, CSS Grid 3, CSS Scroll Snap 1 and SVG 2.
     private static readonly PropertyId[] s_nonNegativeLengths =
     [
         PropertyId.Width, PropertyId.MinWidth, PropertyId.MaxWidth, PropertyId.Height, PropertyId.MinHeight, PropertyId.MaxHeight,
         PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft,
+        PropertyId.ScrollPaddingTop, PropertyId.ScrollPaddingRight, PropertyId.ScrollPaddingBottom, PropertyId.ScrollPaddingLeft,
+        PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
         PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap, PropertyId.FitTolerance,
         PropertyId.GridTemplateColumns, PropertyId.GridTemplateRows, PropertyId.GridAutoColumns, PropertyId.GridAutoRows,
         PropertyId.R, PropertyId.Rx, PropertyId.Ry, PropertyId.Perspective,
@@ -3162,6 +3201,23 @@ public sealed partial class StyleEngine
                 resolved = GridPlacement.ComputeTracks(resolved);
             }
             values[(int)property] = CssOpacity.Compute(property, resolved);
+        }
+
+        // CSS Overflow 3 §3.1: a scrollable axis makes a visible cross axis scrollable too.
+        ref var overflowX = ref values[(int)PropertyId.OverflowX];
+        ref var overflowY = ref values[(int)PropertyId.OverflowY];
+        if (overflowX is CssKeyword { Name: "visible" } && overflowY is CssKeyword { Name: "auto" or "scroll" or "hidden" })
+        {
+            overflowX = AutoOverflow;
+        }
+        else if (overflowY is CssKeyword { Name: "visible" } && overflowX is CssKeyword { Name: "auto" or "scroll" or "hidden" })
+        {
+            overflowY = AutoOverflow;
+        }
+
+        if (values[(int)PropertyId.TextSizeAdjust] is CssPercentage { Value: < 0 })
+        {
+            values[(int)PropertyId.TextSizeAdjust] = new CssPercentage(0);
         }
 
         if (values[(int)PropertyId.Perspective] is CssNumber { Value: 0 })
@@ -3386,6 +3442,13 @@ public sealed partial class StyleEngine
                     IcAdvancePx = measured.IcAdvancePx,
                 };
             }
+        }
+
+        if (values[(int)PropertyId.WritingMode] is CssKeyword { Name: "vertical-rl" or "vertical-lr" }
+            && values[(int)PropertyId.TextOrientation] is CssKeyword { Name: "upright" })
+        {
+            // Upright digits occupy one em along the inline axis.
+            lineHeightCtx = lineHeightCtx with { ZeroAdvancePx = fontPx * lineHeightCtx.FontSizeScale };
         }
 
         if (isRoot)
@@ -4478,6 +4541,7 @@ public sealed partial class StyleEngine
     }
 
     private static readonly CssKeyword UnsetKeyword = new("unset");
+    private static readonly CssKeyword AutoOverflow = new("auto");
 
     // Shared by every element that declares no custom property; never written.
     private static readonly Dictionary<string, IReadOnlyList<CssComponentValue>> s_noDeclaredCustomProperties = new(StringComparer.Ordinal);
@@ -4519,6 +4583,8 @@ public sealed partial class StyleEngine
     // Physical sides indexed 0=Top, 1=Right, 2=Bottom, 3=Left.
     private static readonly PropertyId[] MarginSides = [PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft];
     private static readonly PropertyId[] PaddingSides = [PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft];
+    private static readonly PropertyId[] ScrollMarginSides = [PropertyId.ScrollMarginTop, PropertyId.ScrollMarginRight, PropertyId.ScrollMarginBottom, PropertyId.ScrollMarginLeft];
+    private static readonly PropertyId[] ScrollPaddingSides = [PropertyId.ScrollPaddingTop, PropertyId.ScrollPaddingRight, PropertyId.ScrollPaddingBottom, PropertyId.ScrollPaddingLeft];
     private static readonly PropertyId[] InsetSides = [PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left];
     private static readonly PropertyId[] BorderWidthSides = [PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth];
     private static readonly PropertyId[] BorderStyleSides = [PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle];
@@ -4573,6 +4639,14 @@ public sealed partial class StyleEngine
             [PropertyId.PaddingBlockEnd] = PaddingSides[blockEnd],
             [PropertyId.PaddingInlineStart] = PaddingSides[inlineStart],
             [PropertyId.PaddingInlineEnd] = PaddingSides[inlineEnd],
+            [PropertyId.ScrollMarginBlockStart] = ScrollMarginSides[blockStart],
+            [PropertyId.ScrollMarginBlockEnd] = ScrollMarginSides[blockEnd],
+            [PropertyId.ScrollMarginInlineStart] = ScrollMarginSides[inlineStart],
+            [PropertyId.ScrollMarginInlineEnd] = ScrollMarginSides[inlineEnd],
+            [PropertyId.ScrollPaddingBlockStart] = ScrollPaddingSides[blockStart],
+            [PropertyId.ScrollPaddingBlockEnd] = ScrollPaddingSides[blockEnd],
+            [PropertyId.ScrollPaddingInlineStart] = ScrollPaddingSides[inlineStart],
+            [PropertyId.ScrollPaddingInlineEnd] = ScrollPaddingSides[inlineEnd],
             [PropertyId.InsetBlockStart] = InsetSides[blockStart],
             [PropertyId.InsetBlockEnd] = InsetSides[blockEnd],
             [PropertyId.InsetInlineStart] = InsetSides[inlineStart],
@@ -4594,6 +4668,8 @@ public sealed partial class StyleEngine
             [PropertyId.BorderStartEndRadius] = CornerRadius(blockStart, inlineEnd),
             [PropertyId.BorderEndStartRadius] = CornerRadius(blockEnd, inlineStart),
             [PropertyId.BorderEndEndRadius] = CornerRadius(blockEnd, inlineEnd),
+            [PropertyId.OverflowInline] = vertical ? PropertyId.OverflowY : PropertyId.OverflowX,
+            [PropertyId.OverflowBlock] = vertical ? PropertyId.OverflowX : PropertyId.OverflowY,
             [PropertyId.OverscrollBehaviorInline] = vertical ? PropertyId.OverscrollBehaviorY : PropertyId.OverscrollBehaviorX,
             [PropertyId.OverscrollBehaviorBlock] = vertical ? PropertyId.OverscrollBehaviorX : PropertyId.OverscrollBehaviorY,
             // Sizing: inline-size is width in horizontal modes, height in vertical (block swapped).

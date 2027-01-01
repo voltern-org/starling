@@ -545,9 +545,22 @@ internal sealed class BoxTreeBuilder
                 return;
         }
 
+        var boxStyle = elementStyle;
+        if (display == "inline" && IsInlineLevelBox(display, elementStyle, blockifyChildren)
+            && parentBox.Style is { } parentBoxStyle
+            && ((elementStyle.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb")
+                != ((parentBoxStyle.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb"))
+        {
+            // CSS Writing Modes 3 §3.2: an in-flow inline box whose writing
+            // mode differs from its parent computes to inline-block.
+            boxStyle = elementStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
+            {
+                [PropertyId.Display] = new CssKeyword("inline-block"),
+            });
+        }
         Box.Box box = IsInlineLevelBox(display, elementStyle, blockifyChildren)
-            ? new InlineBox(elementStyle, element)
-            : new BlockBox(elementStyle, element);
+            ? new InlineBox(boxStyle, element)
+            : new BlockBox(boxStyle, element);
         SetFirstTextRules(box, element, display);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
         if (_elementMap is not null)
@@ -1273,6 +1286,16 @@ internal sealed class BoxTreeBuilder
             // box so geometry reads and hit tests can still find it.
             inline.Children.Clear();
             parts.Insert(0, inline);
+            return parts;
+        }
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (parts[i] is InlineBox { IsInlineSplitPiece: true } fragment)
+            {
+                fragment.StartsInline = i == 0;
+                fragment.EndsInline = i == parts.Count - 1;
+            }
         }
 
         return parts;

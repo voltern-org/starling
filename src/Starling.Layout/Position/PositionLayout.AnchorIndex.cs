@@ -74,7 +74,7 @@ internal sealed partial class PositionLayout
                 {
                     PositionKind.Absolute => absolute,
                     PositionKind.Fixed => fixedBox,
-                    _ => box.Parent,
+                    _ => EnclosingBox(box),
                 };
                 _entries.Add(box, new Entry(containing, _entries.Count, layer, kind is PositionKind.Absolute or PositionKind.Fixed));
                 if (box.Element is { } element && box.GeneratedFor is null)
@@ -103,17 +103,74 @@ internal sealed partial class PositionLayout
                 }
                 if (ContainsFixedDescendants(box, box.Style))
                 {
-                    fixedBox = absolute = box;
+                    fixedBox = absolute = CanonicalBox(box);
                 }
                 else if (kind != PositionKind.Static)
                 {
-                    absolute = box;
+                    absolute = CanonicalBox(box);
                 }
                 for (var i = box.Children.Count - 1; i >= 0; i--)
                 {
                     pending.Push((box.Children[i], absolute, fixedBox, layer));
                 }
             }
+        }
+
+        private Box.Box? EnclosingBox(Box.Box box)
+        {
+            // The box tree hoists a block child out of its split inline.
+            // The inline containing block still encloses it in the DOM.
+            if (box.IsBlockInInline && EnclosingInlinePiece(box) is { } inline)
+            {
+                return CanonicalBox(inline);
+            }
+            return box.Parent is { } parent ? CanonicalBox(parent) : null;
+        }
+
+        private Box.Box CanonicalBox(Box.Box box)
+        {
+            if (box is InlineBox { Element: { } element }
+                && _elements.TryGetValue(element, out var first)
+                && first is InlineBox
+                && !ReferenceEquals(first, box))
+            {
+                return first;
+            }
+            return box;
+        }
+
+        private static InlineBox? EnclosingInlinePiece(Box.Box box)
+        {
+            if (box.Parent is not { } parent || box.Element?.ParentElement is not { } parentElement)
+            {
+                return null;
+            }
+            for (var element = parentElement; element is not null; element = element.ParentElement)
+            {
+                if (FindInlinePiece(parent, element) is { } piece
+                    && (PositionParser.ParseKind(piece.Style) != PositionKind.Static
+                        || ContainsFixedDescendants(piece, piece.Style)))
+                {
+                    return piece;
+                }
+            }
+            return null;
+        }
+
+        private static InlineBox? FindInlinePiece(Box.Box node, Element element)
+        {
+            foreach (var child in node.Children)
+            {
+                if (child is InlineBox inline && ReferenceEquals(inline.Element, element))
+                {
+                    return inline;
+                }
+                if (child is InlineBox or AnonymousBlockBox && FindInlinePiece(child, element) is { } nested)
+                {
+                    return nested;
+                }
+            }
+            return null;
         }
 
         private void Register(Box.Box box, ComputedStyle style, CssValue value)
@@ -344,39 +401,124 @@ internal sealed partial class PositionLayout
 
         public static Rect Bounds(Box.Box box, Box.Box? containingBlock, Scroll.ScrollStateStore? scroll = null, bool fixedToViewport = false)
         {
-            var local = new Rect(0, 0, box.Frame.Width, box.Frame.Height);
-            if (box is InlineBox { Metrics: { } metrics } inline)
+            if (box is InlineBox { Metrics: not null } inline)
             {
-                List<InlineBoxFragment> fragments = [];
-                InlineBoxFragments.Collect(inline, metrics, fragments);
-                if (fragments.Count > 0)
+                List<InlineBox> pieces = [];
+                if (inline.IsInlineSplitPiece)
                 {
-                    local = fragments[0].BorderBox;
-                    for (var i = 1; i < fragments.Count; i++)
+                    InlineBoxFragments.CollectPieces(inline, pieces);
+                }
+                else
+                {
+                    pieces.Add(inline);
+                }
+
+                Rect? result = null;
+                List<Rect> rects = [];
+                foreach (var piece in pieces)
+                {
+                    if (piece.Metrics is not { } metrics)
                     {
-                        var other = fragments[i].BorderBox;
-                        var left = Math.Min(local.X, other.X);
-                        var top = Math.Min(local.Y, other.Y);
-                        local = new Rect(left, top, Math.Max(local.Right, other.Right) - left, Math.Max(local.Bottom, other.Bottom) - top);
+                        continue;
+                    }
+                    rects.Clear();
+                    InlineBoxFragments.CollectBorderBoxes(piece, metrics, rects);
+                    Rect? local = null;
+                    foreach (var rect in rects)
+                    {
+                        // A wrap can leave an empty opening on the preceding line.
+                        if (rect.Width > 0 && rect.Height > 0)
+                        {
+                            local = local is { } bounds ? Union(bounds, rect) : rect;
+                        }
+                    }
+                    if (rects.Count != 0)
+                    {
+                        var mapped = Map(piece, local ?? rects[0]);
+                        result = result is { } current ? Union(current, mapped) : mapped;
                     }
                 }
-            }
-            var map = BoxCoordinates.MapWithin(box, containingBlock, TransformInputs.LayoutStyles, scroll,
-                excludeSharedScroll: containingBlock is not null || !fixedToViewport);
-            var result = map.MapBounds(local);
-            if (containingBlock is null)
-            {
-                // A fixed subtree is already in viewport coordinates. A document
-                // target needs the inverse of the viewport's scroll translation.
-                if (scroll is not null && !fixedToViewport && InViewport(box))
+                if (result is { } combined)
                 {
-                    var root = scroll.Root;
-                    return result with { X = result.X + root.OffsetX, Y = result.Y + root.OffsetY };
+                    return combined;
                 }
-                return result;
             }
-            var (x, y) = BoxCoordinates.LayoutOrigin(containingBlock);
-            return result with { X = result.X + x, Y = result.Y + y };
+            return Map(box, new Rect(0, 0, box.Frame.Width, box.Frame.Height));
+
+            Rect Map(Box.Box piece, Rect local)
+            {
+                var target = MapTarget(piece, containingBlock);
+                var map = BoxCoordinates.MapWithin(piece, target, TransformInputs.LayoutStyles, scroll,
+                    excludeSharedScroll: containingBlock is not null || !fixedToViewport);
+                var mapped = map.MapBounds(local);
+                if (containingBlock is null)
+                {
+                    return ViewportBounds(mapped, piece, scroll, fixedToViewport);
+                }
+                var (x, y) = BoxCoordinates.LayoutOrigin(target ?? containingBlock);
+                return mapped with { X = mapped.X + x, Y = mapped.Y + y };
+            }
+        }
+
+        private static Rect ViewportBounds(Rect result, Box.Box box, Scroll.ScrollStateStore? scroll, bool fixedToViewport)
+        {
+            // A fixed subtree is already in viewport coordinates. A document
+            // target needs the inverse of the viewport's scroll translation.
+            if (scroll is not null && !fixedToViewport && InViewport(box))
+            {
+                var root = scroll.Root;
+                return result with { X = result.X + root.OffsetX, Y = result.Y + root.OffsetY };
+            }
+            return result;
+        }
+
+        private static Box.Box? MapTarget(Box.Box box, Box.Box? containingBlock)
+        {
+            if (containingBlock is null || IsAncestorOrSelf(containingBlock, box))
+            {
+                return containingBlock;
+            }
+            // A split inline containing block is not an ancestor box of its
+            // block child; both live under the same formatting context.
+            return LowestCommonAncestor(box, containingBlock);
+        }
+
+        private static bool IsAncestorOrSelf(Box.Box ancestor, Box.Box box)
+        {
+            for (var current = box; current is not null; current = current.Parent)
+            {
+                if (ReferenceEquals(current, ancestor))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static Box.Box? LowestCommonAncestor(Box.Box first, Box.Box second)
+        {
+            var ancestors = new HashSet<Box.Box>(ReferenceEqualityComparer.Instance);
+            for (var current = first; current is not null; current = current.Parent)
+            {
+                ancestors.Add(current);
+            }
+            for (var current = second; current is not null; current = current.Parent)
+            {
+                if (ancestors.Contains(current))
+                {
+                    return current;
+                }
+            }
+            return null;
+        }
+
+        private static Rect Union(Rect first, Rect second)
+        {
+            var left = Math.Min(first.X, second.X);
+            var top = Math.Min(first.Y, second.Y);
+            var right = Math.Max(first.Right, second.Right);
+            var bottom = Math.Max(first.Bottom, second.Bottom);
+            return new Rect(left, top, right - left, bottom - top);
         }
     }
 }

@@ -1121,6 +1121,11 @@ public sealed class AnimationCompositor
             {
                 return Interpolator.FontEndpoint(Property, value, LengthContext, _parent?.Get(PropertyId.FontWeight));
             }
+            if (Property == PropertyId.JustifyItems && value is CssKeyword { Name: "legacy" })
+            {
+                var source = _pseudo is null ? FlatTree.InheritanceParent(_element) : _element;
+                return StyleEngine.LegacyJustification(_parent ?? (source is null ? null : _cascade?.Compute(source)));
+            }
             if (Property is PropertyId.TextShadow or PropertyId.BoxShadow)
             {
                 if (Property == PropertyId.TextShadow)

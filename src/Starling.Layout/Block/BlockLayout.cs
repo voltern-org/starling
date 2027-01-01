@@ -33,6 +33,16 @@ internal sealed partial class BlockLayout
     // byte-for-byte unchanged. See Starling.Layout.Incremental.
     private readonly bool _incremental;
 
+    // The line budget of the line-clamp container whose block formatting
+    // context is being laid out, or null outside one.
+    private Inline.LineClampContext? _lineClamp;
+
+    internal Inline.LineClampContext? ActiveLineClamp
+    {
+        get => _lineClamp;
+        set => _lineClamp = value;
+    }
+
     /// <summary>
     /// When set (the layout session's incremental-relayout path with a scroll
     /// store attached), every box this pass actually (re)lays out has its
@@ -62,19 +72,55 @@ internal sealed partial class BlockLayout
         }
 
         ResolveBoxModel(root, _viewport.Width);
-        var contentWidth = ContentWidth(root, _viewport.Width);
         // The root's containing block is the viewport (CSS 2.1 §10.1). When the
         // root has `height: auto` we still hand the viewport height down as the
         // percentage basis for descendants — that matches the long-standing
         // html/body special case browsers use so `body { height: 100% }` reaches
         // the viewport instead of collapsing to 0.
         var explicitHeight = ContentBoxSize(root, ResolveLength(root.Style, PropertyId.Height, _viewport.Height, _viewport, allowAuto: true), horizontal: false);
-        var consumedHeight = LayoutChildren(root, contentWidth, explicitHeight ?? _viewport.Height);
+        double contentWidth;
+        double consumedHeight;
+        if (root.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } rootMode
+            && root.Style.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+            && root.Children.TrueForAll(child => child is BlockBox or AnonymousBlockBox or ImageBox))
+        {
+            // In a vertical writing mode the root's physical width is its block
+            // size, which is content-based when `width` is auto (CSS 2.1 §10.6).
+            var inlineSize = explicitHeight ?? _viewport.Height;
+            var natural = LayoutVerticalBlocks(root, null, inlineSize, _viewport.Width, rootMode.Name, measure: false);
+            contentWidth = ClampWidth(root, natural, natural, _viewport.Width);
+            if (contentWidth != natural)
+            {
+                LayoutVerticalBlocks(root, contentWidth, inlineSize, _viewport.Width, rootMode.Name, measure: false);
+            }
+            consumedHeight = inlineSize;
+        }
+        else
+        {
+            contentWidth = ContentWidth(root, _viewport.Width);
+            consumedHeight = LayoutChildren(root, contentWidth, explicitHeight ?? _viewport.Height);
+        }
         var contentHeight = explicitHeight ?? consumedHeight;
+        var rootWriting = (root.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb";
+        if (rootWriting == "horizontal-tb")
+        {
+            ResolveHorizontalMargins(root, _viewport.Width, contentWidth);
+        }
+
+        var frameWidth = contentWidth + root.Padding.Horizontal + root.Border.Horizontal;
+        // CSS 2.1 §10.3.3: an over-constrained right-to-left inline axis solves
+        // the left margin. In a right-to-left block flow the root's block-start
+        // edge sits at the viewport's right edge.
+        var rootRightAligned = rootWriting == "horizontal-tb"
+            ? root.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }
+            : rootWriting is "vertical-rl" or "sideways-rl";
+        var rootX = rootRightAligned
+            ? _viewport.Width - root.Margin.Right - frameWidth
+            : root.Margin.Left;
         root.Frame = new Rect(
-            root.Margin.Left,
+            rootX,
             root.Margin.Top,
-            contentWidth + root.Padding.Horizontal + root.Border.Horizontal,
+            frameWidth,
             contentHeight + root.Padding.Vertical + root.Border.Vertical);
     }
 
@@ -274,21 +320,48 @@ internal sealed partial class BlockLayout
 
         if (ColumnLayout.Resolve(parent.Style, containerWidth, _viewport) is { } columns)
         {
-            return LayoutColumns(parent, columns, containerWidth, containerHeight, measure, reuseHeight);
+            var savedClamp = _lineClamp;
+            _lineClamp = null;
+            try
+            {
+                return LayoutColumns(parent, columns, containerWidth, containerHeight, measure, reuseHeight);
+            }
+            finally
+            {
+                _lineClamp = savedClamp;
+            }
         }
 
         return LayoutBlockChildren(parent, containerWidth, containerHeight, measure, reuseHeight, outer);
     }
 
     private double LayoutBlockChildren(Box.Box parent, double containerWidth, double? containerHeight, bool measure, bool reuseHeight, FloatSpace? outer,
-        int first = 0, int end = int.MaxValue, List<Box.Box>? children = null)
+        int first = 0, int end = int.MaxValue, List<Box.Box>? children = null, bool? trimBlockStart = null, bool? trimBlockEnd = null)
     {
         children ??= parent.Children;
         using var group = measure ? null : _inline.OpenTextGroup(parent);
-        var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
+        end = Math.Min(end, children.Count);
+        var (trimsStart, trimsEnd) = MarginTrimOf(parent.Style);
+        var trimStart = trimsStart && (trimBlockStart ?? first == 0);
+        var trimEnd = trimsEnd && (trimBlockEnd ?? end >= children.Count);
+        var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent), trimStart, trimEnd);
+        var outerClamp = _lineClamp;
+        var clamp = _lineClamp;
+        if (parent.Kind != BoxKind.AnonymousBlock && LineClampSpec.Resolve(parent) is { } ownClamp)
+        {
+            clamp = new LineClampContext(parent, ownClamp);
+            _lineClamp = clamp;
+        }
+        else if (clamp is not null && parent.Kind != BoxKind.AnonymousBlock && EstablishesFormattingContext(parent))
+        {
+            // The parent establishes an independent formatting context, so
+            // lines in it are not counted by an enclosing line-clamp container.
+            clamp = null;
+            _lineClamp = null;
+        }
+
         var isRoot = outer is null || !IsBlockFlowWithoutFormattingContext(parent);
         var floats = isRoot ? new FloatSpace(new FloatContext(containerWidth), 0, 0) : outer!.Value;
-        end = Math.Min(end, children.Count);
         for (var i = first; i < end; i++)
         {
             var child = children[i];
@@ -298,6 +371,19 @@ internal sealed partial class BlockLayout
             // subtree pays at every level — without polluting the per-property
             // inner work below.
             _abort.ThrowIfCancellationRequested();
+
+            // CSS Overflow 4 §5.3.1: content after the clamp point is visually
+            // suppressed and adds no size.
+            if (clamp is { Exhausted: true } && !IsOutOfFlow(child.Style))
+            {
+                SuppressSubtree(child);
+                continue;
+            }
+
+            if (child.VisuallySuppressed)
+            {
+                ClearSuppression(child);
+            }
 
             // CSS 2.1 §9.3.1: `position: absolute` and `position: fixed`
             // remove the element from normal flow. We skip them here so the
@@ -332,6 +418,16 @@ internal sealed partial class BlockLayout
 
             LayoutBlock(child, containerWidth, containerHeight, ref flow, measure, reuseHeight, floats);
         }
+        _lineClamp = outerClamp;
+
+        if (trimEnd)
+        {
+            flow.TrimEnd();
+            if (flow.LastContent is { } lastContent)
+            {
+                TrimTrailingMarginGroup(lastContent);
+            }
+        }
 
         // CSS 2.2 §8.3.1: the last child's bottom margin adjoins the parent's
         // when nothing separates them; with no content at all, every child
@@ -352,14 +448,16 @@ internal sealed partial class BlockLayout
         }
         else
         {
+            // No in-flow content separates the box's edges; the used height
+            // decides whether the box's own margins collapse through.
+            parent.ChildMarginsCollapseThrough = flow.AtTop && flow.CollapseTop;
             flow.Flush();
         }
 
         parent.ChildMarginTop = flow.Leading;
 
-        // CSS 2.2 §10.6.7: a block formatting context root grows to hold its
-        // floats; any other block leaves them to overflow.
-        if (isRoot)
+        // CSS Overflow 4 §5.3.1 excludes trailing float clearance from the clamp height.
+        if (isRoot && clamp?.Container != parent)
         {
             flow.Y = Math.Max(flow.Y, floats.Context.MaxFloatBottom());
         }
@@ -371,7 +469,7 @@ internal sealed partial class BlockLayout
     /// The block-direction state of one block formatting pass: the cursor and
     /// the margins collapsed so far but not yet resolved (CSS 2.2 §8.3.1).
     /// </summary>
-    private struct BlockFlow(bool collapseTop)
+    private struct BlockFlow(bool collapseTop, bool trimStart, bool trimEnd)
     {
         /// <summary>The bottom border edge of the last placed in-flow content.</summary>
         public double Y;
@@ -387,11 +485,22 @@ internal sealed partial class BlockLayout
         /// collapse through its top edge.</summary>
         public readonly bool CollapseTop = collapseTop;
 
+        private readonly bool _trimStart = trimStart;
+        private readonly bool _trimEnd = trimEnd;
+        private List<Box.Box>? _trailing;
+        private Box.Box? _lastContent;
+
         /// <summary>The margins that passed through the parent's top edge.</summary>
         public MarginStrut Leading;
 
+        /// <summary>The last in-flow content child whose bottom margin group
+        /// a block-end trim reaches.</summary>
+        public readonly Box.Box? LastContent => _lastContent;
+
         /// <summary>Where the next content starts once the pending margins resolve.</summary>
         public readonly double PendingY => AtTop && CollapseTop ? Y : Y + Pending.Collapsed;
+
+        private readonly bool TrimsStart => _trimStart && AtTop;
 
         /// <summary>Resolves the pending margins: they leave through the
         /// parent's top edge, or they separate the content.</summary>
@@ -399,7 +508,7 @@ internal sealed partial class BlockLayout
         {
             if (AtTop && CollapseTop)
             {
-                Leading = Pending;
+                Leading = _trimStart ? default : Pending;
             }
             else
             {
@@ -408,6 +517,7 @@ internal sealed partial class BlockLayout
 
             Pending = default;
             AtTop = false;
+            _trailing?.Clear();
         }
 
         /// <summary>Places an in-flow block of the given border-box height.
@@ -427,6 +537,7 @@ internal sealed partial class BlockLayout
                 child.Frame = new Rect(x, top, width, height);
                 Y = top + height;
                 Pending = child.CollapsedMarginBottom;
+                _lastContent = child;
                 return;
             }
 
@@ -435,17 +546,31 @@ internal sealed partial class BlockLayout
                 // CSS 2.2 §8.3.1: its top border edge is where it would be with
                 // a bottom border, below the margins before it and its top
                 // margin. Floats inside it are placed from there.
-                Pending = Pending.Append(child.CollapsedMarginTop);
+                if (!TrimsStart)
+                {
+                    Pending = Pending.Append(child.CollapsedMarginTop);
+                }
                 child.Frame = new Rect(x, PendingY, width, 0);
-                Pending = Pending.Append(child.CollapsedMarginBottom);
+                if (!TrimsStart)
+                {
+                    Pending = Pending.Append(child.CollapsedMarginBottom);
+                }
+                if (_trimEnd)
+                {
+                    (_trailing ??= []).Add(child);
+                }
                 return;
             }
 
-            Pending = Pending.Append(child.CollapsedMarginTop);
+            if (!TrimsStart)
+            {
+                Pending = Pending.Append(child.CollapsedMarginTop);
+            }
             Flush();
             child.Frame = new Rect(x, Y, width, height);
             Y += height;
             Pending = child.CollapsedMarginBottom;
+            _lastContent = child;
         }
 
         /// <summary>Places the line boxes of an anonymous block. An empty one
@@ -459,6 +584,32 @@ internal sealed partial class BlockLayout
 
             child.Frame = new Rect(0, height > 0 ? Y : PendingY, width, height);
             Y += height;
+            if (height > 0)
+            {
+                _lastContent = null;
+            }
+            else if (_trimEnd)
+            {
+                (_trailing ??= []).Add(child);
+            }
+        }
+
+        /// <summary>Discards the escaped margin group and moves its
+        /// self-collapsing children to the last content edge.</summary>
+        public void TrimEnd()
+        {
+            Pending = default;
+            if (_trailing is null)
+            {
+                return;
+            }
+
+            foreach (var child in _trailing)
+            {
+                child.Frame = child.Frame with { Y = Y };
+            }
+
+            _trailing = null;
         }
     }
 
@@ -481,7 +632,7 @@ internal sealed partial class BlockLayout
         => IsBlockFlowWithoutFormattingContext(box)
             && box.Border.Bottom == 0
             && box.Padding.Bottom == 0
-            && box.Style!.Get(PropertyId.Height) is CssKeyword { Name: "auto" }
+            && box.Style!.Get(PropertyId.Height) is CssKeyword { Name: "auto" } or CssLength { Unit: CssLengthUnit.Px, Value: 0 } or CssNumber { Value: 0 }
             && !IntrinsicSizes.TryGetPreferredRatio(box.Style, out _)
             && IntrinsicSizes.ContainedHeight(box) is null;
 
@@ -509,13 +660,62 @@ internal sealed partial class BlockLayout
             return false;
         }
 
+        // CSS Writing Modes 3 §3.2: a block container whose writing mode
+        // differs from its parent establishes an independent formatting context.
+        if ((style.Get(PropertyId.WritingMode) as CssKeyword)?.Name is { } mode
+            && (parent.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name is { } parentMode
+            && mode != parentMode)
+        {
+            return false;
+        }
+
         return style.Get(PropertyId.AlignContent) is CssKeyword { Name: "normal" }
             && style.Get(PropertyId.OverflowX) is CssKeyword { Name: "visible" or "clip" }
             && style.Get(PropertyId.OverflowY) is CssKeyword { Name: "visible" or "clip" }
             && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" or "scroll-state" }
             && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
             && style.Get(PropertyId.ColumnWidth) is CssKeyword { Name: "auto" }
+            && LineClampSpec.Resolve(box) is null
             && !box.HasLayoutOrPaintContainment(style);
+    }
+
+    /// <summary>Visually suppresses a box and its subtree (CSS Overflow 4
+    /// §5.3.1): it paints nothing, contributes no size, and is not positioned
+    /// by the absolute-positioning pass.</summary>
+    private static void SuppressSubtree(Box.Box box)
+    {
+        box.VisuallySuppressed = true;
+        box.Frame = default;
+        box.BlockFragments = null;
+        if (box is TextBox text)
+        {
+            text.Fragments.Clear();
+        }
+        else if (box is InlineBox inline)
+        {
+            inline.Metrics = null;
+            if (inline.EmptyAnchor is { } anchor)
+            {
+                anchor.Fragments.Clear();
+            }
+        }
+
+        foreach (var child in box.Children)
+        {
+            SuppressSubtree(child);
+        }
+    }
+
+    private static void ClearSuppression(Box.Box box)
+    {
+        box.VisuallySuppressed = false;
+        foreach (var child in box.Children)
+        {
+            if (child.VisuallySuppressed)
+            {
+                ClearSuppression(child);
+            }
+        }
     }
 
     /// <summary>True for an in-flow block-level box that establishes a block
@@ -538,6 +738,13 @@ internal sealed partial class BlockLayout
         if (style.Get(PropertyId.Float) is not CssKeyword k)
         {
             return null;
+        }
+
+        if (k.Name is "inline-start" or "inline-end"
+            && style.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
+        {
+            var rtl = style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+            return (k.Name == "inline-start") != rtl ? "left" : "right";
         }
 
         return k.Name.Equals("left", StringComparison.OrdinalIgnoreCase) ? "left"
@@ -566,7 +773,16 @@ internal sealed partial class BlockLayout
 
     private double? AutoFitContentWidth(Box.Box child, double containerWidth)
     {
-        if (HasExplicitWidth(child.Style) || child is ImageBox || Inline.InlineLayout.IsSingleLineInput(child.Element))
+        // css-sizing-3 §4.2: without a definite containing block the stretch
+        // keyword behaves as auto, so a float or shrink-to-fit box treats it
+        // as an automatic width. A stretch() argument stays definite unless
+        // its percentage has no basis to resolve against.
+        var width = child.Style?.Get(PropertyId.Width);
+        var autoStretch = IsStretchKeyword(width)
+            ? IntrinsicSizes.IsProbe(containerWidth)
+            : width is CssFunctionValue { Name: "stretch" } && !TryResolveStretchFunction(width, null, _viewport, out _);
+        if ((HasExplicitWidth(child.Style) && !autoStretch)
+            || child is ImageBox || Inline.InlineLayout.IsSingleLineInput(child.Element))
         {
             return null;
         }
@@ -584,24 +800,33 @@ internal sealed partial class BlockLayout
     /// </summary>
     internal void LayoutFloatBox(Box.Box child, double containerWidth, double? containerHeight)
     {
-        ResolveBoxModel(child, containerWidth);
-        if (child is ImageBox image)
+        var savedClamp = _lineClamp;
+        _lineClamp = null;
+        try
         {
-            // A floated replaced box takes its used size as an inline one
-            // does (CSS 2.2 §10.3.6, §10.6.2).
-            var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
-            child.Frame = new Rect(0, 0, imageWidth + child.Padding.Horizontal + child.Border.Horizontal, imageHeight + child.Padding.Vertical + child.Border.Vertical);
+            ResolveBoxModel(child, containerWidth);
+            if (child is ImageBox image)
+            {
+                // A floated replaced box takes its used size as an inline one
+                // does (CSS 2.2 §10.3.6, §10.6.2).
+                var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
+                child.Frame = new Rect(0, 0, imageWidth + child.Padding.Horizontal + child.Border.Horizontal, imageHeight + child.Padding.Vertical + child.Border.Vertical);
+                NoteRelaid(child);
+                return;
+            }
+
+            LayoutShrinkToFitBox(child, containerWidth, containerHeight);
+
+            // Floats have no reuse key — this re-laid the box wholesale, so the
+            // scroll-extent caches up the chain are stale (and a float scroller
+            // owes a re-measure). Children laid above go through the stamped
+            // seams and report themselves.
             NoteRelaid(child);
-            return;
         }
-
-        LayoutShrinkToFitBox(child, containerWidth, containerHeight);
-
-        // Floats have no reuse key — this re-laid the box wholesale, so the
-        // scroll-extent caches up the chain are stale (and a float scroller
-        // owes a re-measure). Children laid above go through the stamped
-        // seams and report themselves.
-        NoteRelaid(child);
+        finally
+        {
+            _lineClamp = savedClamp;
+        }
     }
 
     // Auto-width floats and atomic inlines shrink to fit (CSS 2.2 §10.3.5, §10.3.9).
@@ -936,7 +1161,7 @@ internal sealed partial class BlockLayout
             var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
             var alignmentWidth = AlignmentWidth(containerWidth, measure);
             ResolveHorizontalMargins(image, alignmentWidth, imageWidth);
-            SetCollapsedMargins(image, separatesBottom: true);
+            SetCollapsedMargins(image, separatesBottom: true, zeroHeight: false);
             flow.Place(
                 image,
                 imageWidth + image.Padding.Horizontal + image.Border.Horizontal,
@@ -1014,11 +1239,14 @@ internal sealed partial class BlockLayout
             preferredWidth = AutoFitContentWidth(child, containerWidth);
         }
 
-        // Keep the min-content probe narrow enough to expose every wrap.
-        // ContentExtent applies the calculation to the measured contribution.
-        var width = measure && containerWidth == 0 && preferredWidth is null
+        // A min-content probe has zero space for wrapping but no definite
+        // containing width for a stretch maximum (CSS Sizing 3 §5.2).
+        var minProbe = measure && containerWidth == 0;
+        var width = minProbe && preferredWidth is null
             && child.Style?.Get(PropertyId.Width) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" or "stretch" } }
-            ? 0 : ContentWidth(child, containerWidth, preferredWidth);
+            ? 0 : minProbe && IsStretchKeyword(child.Style?.Get(PropertyId.MaxWidth))
+                ? ContentWidth(child, IntrinsicSizes.ProbeWidth, preferredWidth, availableWidth: 0)
+                : ContentWidth(child, containerWidth, preferredWidth);
         var alignmentWidth = AlignmentWidth(containerWidth, measure);
         ResolveHorizontalMargins(child, alignmentWidth, width);
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
@@ -1072,15 +1300,10 @@ internal sealed partial class BlockLayout
         }
         // A min-height or max-height that changed the height separates the
         // last child's bottom margin from the box's (CSS 2.2 §8.3.1), so that
-        // margin stays inside and the height is resolved again with it.
-        var separatesBottom = explicitHeight is not null || resolvedHeight != childContentHeight;
-        if (separatesBottom && child.ChildMarginBottom != default)
-        {
-            childContentHeight += child.ChildMarginBottom.Collapsed;
-            resolvedHeight = explicitHeight ?? ClampHeight(child, childContentHeight, containerHeight);
-        }
-
-        SetCollapsedMargins(child, separatesBottom);
+        // the margin overflows instead of growing the used height.
+        var separatesBottom = (explicitHeight is { } specifiedHeight && specifiedHeight != 0)
+            || resolvedHeight != childContentHeight;
+        SetCollapsedMargins(child, separatesBottom, resolvedHeight == 0);
         return resolvedHeight + child.Padding.Vertical + child.Border.Vertical;
     }
 
@@ -1136,7 +1359,7 @@ internal sealed partial class BlockLayout
                 var (w, h) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
                 content = w;
                 height = h + image.Padding.Vertical + image.Border.Vertical;
-                SetCollapsedMargins(image, separatesBottom: true);
+                SetCollapsedMargins(image, separatesBottom: true, zeroHeight: false);
             }
             else
             {
@@ -1190,14 +1413,20 @@ internal sealed partial class BlockLayout
     }
 
     /// <summary>Combines <paramref name="child"/>'s own margins with the child
-    /// margins that pass through its edges, for its parent's block flow.</summary>
-    private static void SetCollapsedMargins(Box.Box child, bool separatesBottom)
+    /// margins that pass through its edges, for its parent's block flow. A
+    /// zero used height collapses its own margins through when no border,
+    /// padding or content separates its edges (CSS 2.2 §8.3.1).</summary>
+    private static void SetCollapsedMargins(Box.Box child, bool separatesBottom, bool zeroHeight)
     {
         child.CollapsedMarginTop = MarginStrut.Of(child.Margin.Top).Append(child.ChildMarginTop);
         child.CollapsedMarginBottom = separatesBottom
             ? MarginStrut.Of(child.Margin.Bottom)
             : MarginStrut.Of(child.Margin.Bottom).Append(child.ChildMarginBottom);
-        child.MarginsCollapseThrough = child.ChildMarginsCollapseThrough && !separatesBottom;
+        child.ChildMarginsCollapseOutBottom = !separatesBottom;
+        child.MarginsCollapseThrough = zeroHeight
+            && child.ChildMarginsCollapseThrough
+            && child.Padding.Vertical == 0
+            && child.Border.Vertical == 0;
     }
 
     /// <summary>
@@ -1315,7 +1544,8 @@ internal sealed partial class BlockLayout
 
         // BlockFlow places the border box from the physical left. In RTL the
         // physical right margin governs placement, including negative slack.
-        if (child.Parent?.Style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }
+        // The root block's containing block inherits the root's direction.
+        if ((child.Parent?.Style ?? child.Style)?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" }
             && !BlockJustification.For(child).Active)
         {
             child.Margin = margin with { Left = margin.Left + slack };
@@ -1408,6 +1638,153 @@ internal sealed partial class BlockLayout
         return (margin, padding, ResolveBoxBorder(box));
     }
 
+    /// <summary>css-sizing-3 §3.2: the <c>stretch</c> keyword and its
+    /// <c>-webkit-fill-available</c> alias apply stretch-fit sizing.</summary>
+    internal static bool IsStretchKeyword(CssValue? value)
+        => value is CssKeyword { Name: "stretch" or "-webkit-fill-available" or "-moz-available" };
+
+    // css-sizing-4 §3.2: stretch(<length-percentage>) resolves its argument
+    // like a standalone length-percentage and sizes the margin box to it.
+    private static bool TryResolveStretchFunction(CssValue? value, double? percentageBasis, Size? viewport, out double marginBox)
+    {
+        if (value is CssFunctionValue { Name: "stretch", Arguments: [var argument] }
+            && ResolveLength(argument, percentageBasis, viewport, allowAuto: true) is { } length)
+        {
+            marginBox = Math.Max(0, length);
+            return true;
+        }
+
+        marginBox = 0;
+        return false;
+    }
+
+    // Computed margins with auto treated as zero (css-sizing-3 §4.2,
+    // css-sizing-4 §3.2). The box's used margins are not resolved yet when
+    // sizing reads this, so only authored percentages or lengths remain.
+    private static double StretchMargin(Box.Box box, bool horizontal)
+    {
+        var style = box.Style;
+        var margin = box.Margin;
+        return horizontal
+            ? (IsAutoMargin(style, PropertyId.MarginLeft) ? 0 : margin.Left)
+                + (IsAutoMargin(style, PropertyId.MarginRight) ? 0 : margin.Right)
+            : (IsAutoMargin(style, PropertyId.MarginTop) ? 0 : margin.Top)
+                + (IsAutoMargin(style, PropertyId.MarginBottom) ? 0 : margin.Bottom);
+    }
+
+    // css-sizing-4 issue 11044: a block-level child's block margin that
+    // collapses through its containing block's edge does not reduce the
+    // stretch size, unless the containing block establishes a formatting
+    // context or keeps the margin inside with a border or padding.
+    private static double StretchBlockMargins(Box.Box box)
+    {
+        var style = box.Style;
+        var margin = box.Margin;
+        var top = IsAutoMargin(style, PropertyId.MarginTop) ? 0 : margin.Top;
+        var bottom = IsAutoMargin(style, PropertyId.MarginBottom) ? 0 : margin.Bottom;
+        if (!CollapsesBlockMarginsWithParent(box))
+        {
+            return top + bottom;
+        }
+
+        var containing = box.Parent;
+        while (containing is { Kind: BoxKind.AnonymousBlock } && containing.Parent is { } outer)
+        {
+            containing = outer;
+        }
+
+        if (containing is null || !IsBlockFlowWithoutFormattingContext(containing))
+        {
+            return top + bottom;
+        }
+
+        if (containing.Border.Top + containing.Padding.Top == 0)
+        {
+            top = 0;
+        }
+
+        if (containing.Border.Bottom + containing.Padding.Bottom == 0)
+        {
+            bottom = 0;
+        }
+
+        return top + bottom;
+    }
+
+    // True for an in-flow block-level box whose block margins collapse with
+    // its parent's. A block formatting context a box establishes affects its
+    // children, not its own margins (CSS 2.2 §8.3.1, §9.4.1).
+    private static bool CollapsesBlockMarginsWithParent(Box.Box box)
+    {
+        if (box is not BlockBox || box.Kind == BoxKind.AnonymousBlock || box.Style is not { } style || box.Parent is not { } parent)
+        {
+            return false;
+        }
+
+        if (IsFlexContainer(parent.Style) || IsGridContainer(parent.Style)
+            || IsOutOfFlow(style) || GetFloatSide(style) is not null)
+        {
+            return false;
+        }
+
+        return style.Get(PropertyId.Display) is CssKeyword { Name: "block" or "list-item" or "flow-root" or "table" };
+    }
+
+    private static double StretchContentFromMarginBox(Box.Box box, double marginBox, double margins, bool horizontal)
+    {
+        var edges = horizontal
+            ? box.Padding.Horizontal + box.Border.Horizontal
+            : box.Padding.Vertical + box.Border.Vertical;
+        return Math.Max(0, marginBox - margins - edges);
+    }
+
+    // css-sizing-3 §4.2 and css-sizing-4 §3.2 on the block axis. The keyword
+    // fills the containing block and ignores margins collapsing through it;
+    // stretch() ignores margin collapsing and takes every own margin off its
+    // argument. Null means the value behaves as auto.
+    private double? StretchContentHeight(Box.Box box, CssValue? value, double? containerHeight)
+    {
+        if (IsStretchKeyword(value))
+        {
+            return containerHeight is { } available
+                ? StretchContentFromMarginBox(box, available, StretchBlockMargins(box), horizontal: false)
+                : null;
+        }
+
+        return TryResolveStretchFunction(value, containerHeight, _viewport, out var marginBox)
+            ? StretchContentFromMarginBox(box, marginBox, StretchMargin(box, horizontal: false), horizontal: false)
+            : null;
+    }
+
+    // Stretch resolution for boxes outside block flow (inline-level, replaced
+    // and positioned boxes): the containing block size and its percentage
+    // basis are the same definite length, and margins never collapse.
+    private static double? StretchInlineSize(Box.Box box, CssValue? value, double? available, double? percentageBasis, Size? viewport, bool horizontal)
+    {
+        if (IsStretchKeyword(value))
+        {
+            return available is { } space && percentageBasis is not null
+                ? StretchContentFromMarginBox(box, space, StretchMargin(box, horizontal), horizontal)
+                : null;
+        }
+
+        return TryResolveStretchFunction(value, percentageBasis, viewport, out var marginBox)
+            ? StretchContentFromMarginBox(box, marginBox, StretchMargin(box, horizontal), horizontal)
+            : null;
+    }
+
+    internal static double? StretchInlineWidth(Box.Box box, double? containingWidth, double? percentageBasis, Size? viewport)
+        => StretchInlineSize(box, box.Style?.Get(PropertyId.Width), containingWidth, percentageBasis, viewport, horizontal: true);
+
+    internal static double? StretchInlineWidthBound(Box.Box box, CssValue? value, double? containingWidth, double? percentageBasis, Size? viewport)
+        => StretchInlineSize(box, value, containingWidth, percentageBasis, viewport, horizontal: true);
+
+    internal static double? StretchInlineHeight(Box.Box box, double? containingHeight, double? percentageBasis, Size? viewport)
+        => StretchInlineSize(box, box.Style?.Get(PropertyId.Height), containingHeight, percentageBasis, viewport, horizontal: false);
+
+    internal static double? StretchInlineHeightBound(Box.Box box, CssValue? value, double? containingHeight, double? percentageBasis, Size? viewport)
+        => StretchInlineSize(box, value, containingHeight, percentageBasis, viewport, horizontal: false);
+
     internal double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null, double? availableWidth = null)
     {
         // CSS 2.1 §10.4 + css-sizing-3 §5: tentative width is `width` when it
@@ -1425,8 +1802,26 @@ internal sealed partial class BlockLayout
             : Math.Max(0, containerWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal));
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
 
+        // css-sizing-3 §4.2: stretch fills the available space, and behaves
+        // as auto under an indefinite (probe) containing block. The stretch()
+        // function sizes the margin box to its argument (css-sizing-4 §3.2).
+        var widthValue = box.Style?.Get(PropertyId.Width);
+        double? stretched = null;
+        if (IsStretchKeyword(widthValue))
+        {
+            stretched = basis is null ? null : Math.Max(0, available);
+        }
+        else if (TryResolveStretchFunction(widthValue, basis, _viewport, out var marginBox))
+        {
+            stretched = StretchContentFromMarginBox(box, marginBox, StretchMargin(box, horizontal: true), horizontal: true);
+        }
+
         double tentative;
-        if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.Width), box, available, containerWidth, out var intrinsic))
+        if (stretched is { } stretchedWidth)
+        {
+            tentative = stretchedWidth;
+        }
+        else if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.Width), box, available, containerWidth, out var intrinsic))
         {
             tentative = intrinsic;
         }
@@ -1503,22 +1898,37 @@ internal sealed partial class BlockLayout
     /// <summary>
     /// CSS 2.1 §10.4: clamp a tentative content width by <c>max-width</c>,
     /// then <c>min-width</c>, so the minimum wins. <paramref name="available"/>
-    /// is the stretch size a <c>fit-content</c> bound uses.
+    /// is the stretch size a <c>fit-content</c> bound uses, and
+    /// <paramref name="stretchAvailable"/> overrides the content-box stretch
+    /// size for <c>stretch</c> bounds when an inset-modified containing block
+    /// differs from the containing block.
     /// </summary>
-    internal double ClampWidth(Box.Box box, double tentative, double available, double containerWidth)
+    internal double ClampWidth(Box.Box box, double tentative, double available, double containerWidth, double? stretchAvailable = null)
     {
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
+        var stretch = Math.Max(0, stretchAvailable ?? available);
 
         // max-width: `none` (the initial value) is a no-op; any concrete length,
         // percentage, or intrinsic keyword clamps the tentative width down.
+        // `stretch` resolves to the stretch-fit size (css-sizing-3 §4.2) and
+        // behaves as `none` without a definite containing block.
+        var maxValue = box.Style?.Get(PropertyId.MaxWidth);
         double? maxWidth;
-        if (basis is null && box.Style?.Get(PropertyId.MaxWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "min-content" or "max-content" or "fit-content" } })
+        if (IsStretchKeyword(maxValue))
+        {
+            maxWidth = basis is null ? null : stretch;
+        }
+        else if (TryResolveStretchFunction(maxValue, basis, _viewport, out var maxMarginBox))
+        {
+            maxWidth = StretchContentFromMarginBox(box, maxMarginBox, StretchMargin(box, horizontal: true), horizontal: true);
+        }
+        else if (basis is null && maxValue is CssCalcSize { SizingBasis: CssKeyword { Name: "min-content" or "max-content" or "fit-content" } })
         {
             // An intrinsic constraint must not make the probe definite.
             // Auto-repeat, for example, needs indefinite available space.
             maxWidth = null;
         }
-        else if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MaxWidth), box, available, containerWidth, out var maxIntrinsic))
+        else if (TryResolveIntrinsicWidth(maxValue, box, available, containerWidth, out var maxIntrinsic))
         {
             maxWidth = maxIntrinsic;
         }
@@ -1534,15 +1944,25 @@ internal sealed partial class BlockLayout
 
         // min-width: initial value `0` is a no-op; a concrete length/percentage
         // (or intrinsic keyword) expands the box back up when it's narrower
-        // than the floor.
+        // than the floor. `stretch` resolves to the stretch-fit size and
+        // behaves as `0` without a definite containing block.
+        var minValue = box.Style?.Get(PropertyId.MinWidth);
         double minWidth;
-        if (box.Style?.Get(PropertyId.MinWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
+        if (IsStretchKeyword(minValue))
+        {
+            minWidth = basis is null ? 0 : stretch;
+        }
+        else if (TryResolveStretchFunction(minValue, basis, _viewport, out var minMarginBox))
+        {
+            minWidth = StretchContentFromMarginBox(box, minMarginBox, StretchMargin(box, horizontal: true), horizontal: true);
+        }
+        else if (minValue is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
         {
             var automatic = !HasExplicitWidth(box.Style) && IntrinsicSizes.TryGetPreferredRatio(box.Style, out _)
                 ? MinContentWidth(box) : 0;
             minWidth = ApplySize(box, minimum, automatic, basis, horizontal: true);
         }
-        else if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.MinWidth), box, available, containerWidth, out var minIntrinsic))
+        else if (TryResolveIntrinsicWidth(minValue, box, available, containerWidth, out var minIntrinsic))
         {
             minWidth = minIntrinsic;
         }
@@ -1771,19 +2191,30 @@ internal sealed partial class BlockLayout
     private double LayoutContents(Box.Box box, double width, double? height, bool measure, bool reuseHeight, FloatSpace? floats)
     {
         box.ColumnRuleSets = null;
-        if (IsFlexContainer(box.Style))
+        if (IsFlexContainer(box.Style) || IsGridContainer(box.Style) || Table.TableLayout.IsTable(box))
         {
-            return new Starling.Layout.Flex.FlexLayout(this, _viewport).Layout(box, width, height);
-        }
+            // Flex, grid and table containers establish independent formatting
+            // contexts: their line boxes are skipped by an enclosing clamp.
+            var savedClamp = _lineClamp;
+            _lineClamp = null;
+            try
+            {
+                if (IsFlexContainer(box.Style))
+                {
+                    return new Starling.Layout.Flex.FlexLayout(this, _viewport).Layout(box, width, height);
+                }
 
-        if (IsGridContainer(box.Style))
-        {
-            return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height, subgrid: default);
-        }
+                if (IsGridContainer(box.Style))
+                {
+                    return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height, subgrid: default);
+                }
 
-        if (Table.TableLayout.IsTable(box))
-        {
-            return Tables.Layout(box, width, height, measure);
+                return Tables.Layout(box, width, height, measure);
+            }
+            finally
+            {
+                _lineClamp = savedClamp;
+            }
         }
 
         return LayoutChildren(box, width, height, measure, reuseHeight, floats);
@@ -1792,11 +2223,15 @@ internal sealed partial class BlockLayout
     /// <summary>
     /// The content-box <c>height</c> of <paramref name="box"/> clamped by
     /// <c>min-height</c> and <c>max-height</c>, or null when it is auto.
+    /// A <c>stretch</c> or <c>stretch()</c> height fills a definite containing
+    /// block and behaves as auto without one.
     /// </summary>
     internal double? ClampedHeight(Box.Box box, double? containerHeight)
-        => ContentBoxSize(box, ResolveHeight(box.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } height
-            ? ClampHeight(box, height, containerHeight)
-            : null;
+    {
+        var resolved = StretchContentHeight(box, box.Style?.Get(PropertyId.Height), containerHeight)
+            ?? ContentBoxSize(box, ResolveHeight(box.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false);
+        return resolved is { } height ? ClampHeight(box, height, containerHeight) : null;
+    }
 
     /// <summary>
     /// The used content height of an auto-height box: its transferred,
@@ -1849,25 +2284,76 @@ internal sealed partial class BlockLayout
     /// CSS 2.1 §10.7: clamp a content-box height by <c>max-height</c>, then
     /// <c>min-height</c>, so the minimum wins. A percentage needs a definite
     /// <paramref name="containerHeight"/>; without one the minimum is 0 and
-    /// the maximum is none.
+    /// the maximum is none. <c>stretch</c> follows the same definiteness rule
+    /// and resolves its stretch-fit size (css-sizing-3 §4.2).
     /// </summary>
-    internal double ClampHeight(Box.Box box, double height, double? containerHeight)
+    internal double ClampHeight(Box.Box box, double height, double? containerHeight, double? stretchAvailable = null)
     {
-        if (box.Style is not { } style)
+        if (box.Style is null)
         {
             return height;
         }
 
-        if (style.Get(PropertyId.MaxHeight) is not CssKeyword { Name: "none" }
-            && ContentBoxSize(box, ResolveHeight(style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } max
-            && height > max)
+        if (ResolveMaxHeight(box, containerHeight, stretchAvailable) is { } max && height > max)
         {
             height = max;
         }
 
-        return ContentBoxSize(box, ResolveHeight(style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } min && height < min
+        return ResolveMinHeight(box, containerHeight, stretchAvailable) is { } min && height < min
             ? min
             : height;
+    }
+
+    // Content-box max-height; null means no upper bound (none or an
+    // indefinite stretch keyword, css-sizing-3 §4.2).
+    private double? ResolveMaxHeight(Box.Box box, double? containerHeight, double? stretchAvailable = null)
+    {
+        if (box.Style is not { } style)
+        {
+            return null;
+        }
+
+        var value = style.Get(PropertyId.MaxHeight);
+        if (IsStretchKeyword(value))
+        {
+            return (stretchAvailable ?? containerHeight) is { } available
+                ? StretchContentFromMarginBox(box, available, StretchBlockMargins(box), horizontal: false)
+                : null;
+        }
+
+        if (TryResolveStretchFunction(value, containerHeight, _viewport, out var marginBox))
+        {
+            return StretchContentFromMarginBox(box, marginBox, StretchMargin(box, horizontal: false), horizontal: false);
+        }
+
+        return value is CssKeyword { Name: "none" }
+            ? null
+            : ContentBoxSize(box, ResolveHeight(style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
+    }
+
+    // Content-box min-height; null means no lower bound (auto or an indefinite
+    // stretch keyword, which behaves as 0).
+    private double? ResolveMinHeight(Box.Box box, double? containerHeight, double? stretchAvailable = null)
+    {
+        if (box.Style is not { } style)
+        {
+            return null;
+        }
+
+        var value = style.Get(PropertyId.MinHeight);
+        if (IsStretchKeyword(value))
+        {
+            return (stretchAvailable ?? containerHeight) is { } available
+                ? StretchContentFromMarginBox(box, available, StretchBlockMargins(box), horizontal: false)
+                : 0;
+        }
+
+        if (TryResolveStretchFunction(value, containerHeight, _viewport, out var marginBox))
+        {
+            return StretchContentFromMarginBox(box, marginBox, StretchMargin(box, horizontal: false), horizontal: false);
+        }
+
+        return ContentBoxSize(box, ResolveHeight(style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
     }
 
     /// <summary>
@@ -1893,10 +2379,8 @@ internal sealed partial class BlockLayout
             transferred = ApplySize(child, size, transferred, containerHeight, horizontal: false);
         }
 
-        double? maxH = child.Style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
-            ? null
-            : ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
-        var minH = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
+        var maxH = ResolveMaxHeight(child, containerHeight);
+        var minH = ResolveMinHeight(child, containerHeight);
         if (child.Style?.Get(PropertyId.MinHeight) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
         {
             minH = ApplySize(child, minimum, contentHeight, containerHeight, horizontal: false);

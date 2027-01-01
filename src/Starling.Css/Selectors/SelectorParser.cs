@@ -18,7 +18,7 @@ public sealed class SelectorParser
         "any-link", "link", "visited", "local-link", "valid", "invalid", "user-valid", "user-invalid",
         "in-range", "out-of-range", "blank", "autofill", "fullscreen", "modal", "picture-in-picture",
         "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading", "popover-open",
-        "open", "has-slotted",
+        "open", "has-slotted", "target-current", "target-before", "target-after",
     ], StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> KnownFunctionalPseudoClasses = FrozenSet.ToFrozenSet(
@@ -670,6 +670,7 @@ public sealed class SelectorParser
                 {
                     PseudoElement.Part => new PartSelector(PartNames(function.Values)),
                     PseudoElement.Slotted => new SlottedSelector(SlottedArgument(function.Values)),
+                    PseudoElement.ScrollButton => new ScrollButtonSelector(ScrollButtonArgument(function.Values)),
                     PseudoElement.Picker or PseudoElement.Highlight or PseudoElement.ViewTransitionGroup
                         or PseudoElement.ViewTransitionGroupChildren or PseudoElement.ViewTransitionImagePair
                         or PseudoElement.ViewTransitionOld or PseudoElement.ViewTransitionNew =>
@@ -721,6 +722,35 @@ public sealed class SelectorParser
         }
 
         throw new FormatException("A pseudo-class or pseudo-element name must follow the colon.");
+    }
+
+    // CSS Overflow 5 §3.2: ::scroll-button( '*' | <scroll-button-direction> ).
+    private static string ScrollButtonArgument(IReadOnlyList<CssComponentValue> values)
+    {
+        string? direction = null;
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssTokenValue { Token.Type: CssTokenType.Whitespace }:
+                    continue;
+                case CssTokenValue { Token: { Type: CssTokenType.Ident } token } when direction is null:
+                    direction = ScrollButtonArguments.Normalize(token.Value);
+                    if (!ScrollButtonArguments.IsValid(direction))
+                    {
+                        throw new FormatException($"'::scroll-button({token.Value})' is not a scroll button direction.");
+                    }
+
+                    continue;
+                case CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '*' } } when direction is null:
+                    direction = ScrollButtonArguments.All;
+                    continue;
+                default:
+                    throw new FormatException("'::scroll-button()' takes a direction or '*'.");
+            }
+        }
+
+        return direction ?? throw new FormatException("'::scroll-button()' takes a direction or '*'.");
     }
 
     private static NamedPseudoElementSelector ParseNamedPseudoElement(PseudoElement kind, IReadOnlyList<CssComponentValue> values)
@@ -832,7 +862,8 @@ public sealed class SelectorParser
             // and matches nothing.
             PseudoElement.Unknown => !functional && (_restrictions & Restrictions.Supports) == 0
                 && selector.Name.StartsWith("-webkit-", StringComparison.Ordinal),
-            PseudoElement.Part or PseudoElement.Slotted or PseudoElement.Picker or PseudoElement.Highlight
+            PseudoElement.Part or PseudoElement.Slotted or PseudoElement.ScrollButton
+                or PseudoElement.Picker or PseudoElement.Highlight
                 or PseudoElement.ViewTransitionGroup or PseudoElement.ViewTransitionGroupChildren
                 or PseudoElement.ViewTransitionImagePair or PseudoElement.ViewTransitionOld or PseudoElement.ViewTransitionNew => functional,
             PseudoElement.Cue => true,

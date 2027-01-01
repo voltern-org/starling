@@ -311,6 +311,22 @@ public sealed record FontSpec(
     }
 }
 
+/// <summary>The font metrics that CSS Inline 3 §6 text-box edges name, in CSS
+/// px relative to the alphabetic baseline. Values above the baseline are
+/// positive, and under edges are negative below it.</summary>
+public readonly record struct TextEdgeMetrics
+{
+    public required double TextOver { get; init; }
+    public required double TextUnder { get; init; }
+    public required double CapOver { get; init; }
+    public required double XOver { get; init; }
+    public required double IdeographicOver { get; init; }
+    public required double IdeographicUnder { get; init; }
+    public required double IdeographicInkOver { get; init; }
+    public required double IdeographicInkUnder { get; init; }
+    public required double Alphabetic { get; init; }
+}
+
 /// <summary>
 /// Layout's text-measurement seam. The paint module supplies the real
 /// implementation backed by font metrics; layout keeps a coarse fallback so
@@ -344,6 +360,27 @@ public interface ITextMeasurer
     /// letters above the baseline, which <c>ex</c> and
     /// <c>vertical-align: middle</c> use.</summary>
     double XHeight(double fontSize, FontSpec spec);
+
+    /// <summary>Fonts without baseline tables use the text edges for ideographs.</summary>
+    TextEdgeMetrics TextEdgeMetrics(double fontSize, FontSpec spec)
+    {
+        var scaled = fontSize * spec.SizeScale;
+        var over = Baseline(fontSize, spec);
+        var under = over - NormalLineHeight(fontSize, spec);
+        var x = XHeight(fontSize, spec);
+        return new TextEdgeMetrics
+        {
+            TextOver = over,
+            TextUnder = under,
+            CapOver = scaled * 0.66,
+            XOver = x,
+            IdeographicOver = over,
+            IdeographicUnder = under,
+            IdeographicInkOver = over,
+            IdeographicInkUnder = under,
+            Alphabetic = 0,
+        };
+    }
 
     /// <summary>
     /// The font's average and widest character widths in CSS px, which size a

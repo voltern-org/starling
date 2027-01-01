@@ -1318,8 +1318,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return ((float)metrics[0], (float)metrics[1], (float)metrics[2], (float)metrics[3]);
         }
 #endif
-        // The font supplies a stroke center. Explicit offsets and thickness
-        // grow a stroke from its inside edge instead.
+        // The OpenType underline position is the top edge of the stroke.
+        // Every source grows the stroke outward from its snapped inside edge.
         var width = decoration.Thickness > 0 ? decoration.Thickness : thickness > 0 ? thickness : font.Size / 16d;
         var actual = Math.Max(1d / scale, Snap(width));
         var half = actual / 2;
@@ -1328,7 +1328,6 @@ internal sealed partial class ImageSharpBackend : IDisposable
             UnderlinePosition.Under => descent,
             UnderlinePosition.Over => ascent,
             UnderlinePosition.FromFont => position,
-            _ when decoration.AutomaticOffset && decoration.Thickness == 0 => (position == 0 ? actual : position) - half,
             _ when decoration.AutomaticOffset => position == 0 ? actual : position,
             _ => 0,
         };

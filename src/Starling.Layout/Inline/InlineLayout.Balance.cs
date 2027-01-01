@@ -25,9 +25,21 @@ internal sealed partial class InlineLayout
         var floatCount = floats?.Context.Count ?? 0;
         var columnStarts = (container as AnonymousBlockBox)?.ColumnLineStarts;
         var columnStartCount = columnStarts?.Count ?? 0;
-        var blockStyle = container.Kind == BoxKind.AnonymousBlock ? container.Parent?.Style : container.Style;
-        var clamp = blockStyle is null ? 0 : ResolveLineClamp(blockStyle);
+        var clamp = LineClampSpec.Resolve(container is AnonymousBlockBox ? container.Parent : container)?.Lines ?? 0;
+        var clampContext = FloatLayout?.ActiveLineClamp;
+        var startRemaining = clampContext?.Remaining;
+        var startExhausted = clampContext?.Exhausted ?? false;
+        void ResetClamp()
+        {
+            if (clampContext is not null)
+            {
+                clampContext.Remaining = startRemaining;
+                clampContext.Exhausted = startExhausted;
+            }
+        }
+
         var baseline = new BalanceProbe(width, clamp);
+        ResetClamp();
         var height = LayoutLines(container, width, measure: false, floats, verticalLines, baseline);
         if (baseline.LineCount < 2 || baseline.LineCount > MaxBalanceProbeLines
             || !baseline.Scores.Any(score => score > 0.0001))
@@ -66,6 +78,7 @@ internal sealed partial class InlineLayout
                         ? width * (MaxBalanceTrials - i) / (MaxBalanceTrials + 1)
                         : (lower + upper) / 2;
                     floats?.Context.Rollback(floatCount);
+                    ResetClamp();
                     LayoutLines(container, width, measure: true, floats, verticalLines, probe);
                     if (probe.LineCount > baseline.LineCount || probe.Breaks != baseline.Breaks
                         || (!baseline.Clamped && probe.Clamped)
@@ -110,6 +123,7 @@ internal sealed partial class InlineLayout
                             var candidate = (lower + upper) / 2;
                             probe.LineWidths[line] = candidate;
                             floats?.Context.Rollback(floatCount);
+                            ResetClamp();
                             LayoutLines(container, width, measure: true, floats, verticalLines, probe);
                             if (probe.LineCount != baseline.LineCount || probe.Breaks != baseline.Breaks || probe.Clamped)
                             {
@@ -137,6 +151,7 @@ internal sealed partial class InlineLayout
         }
 
         probe.Trial = false;
+        ResetClamp();
         return LayoutLines(container, width, measure: false, floats, verticalLines, probe);
     }
 
@@ -200,13 +215,15 @@ internal sealed partial class InlineLayout
                 }
             }
 
-            foreach (var (owner, index) in fragments)
+            for (var i = 0; i < fragments.Count; i++)
             {
+                var (owner, index) = fragments[i];
                 var fragment = owner.Fragments[index];
                 var line = LineAt(lines, fragment.Y);
                 if (line < LineCount)
                 {
-                    ends[line] = Math.Max(ends[line], AlignmentEnd(fragment, owner.Style ?? style, lines[line]));
+                    ends[line] = Math.Max(ends[line], AlignmentEnd(fragment, owner.Style ?? style, lines[line],
+                        HasUnconditionallyHangingWhitespaceAfter(fragments, i, fragment.Y)));
                     var textStyle = owner.Style ?? style;
                     if (string.IsNullOrWhiteSpace(fragment.Text))
                     {

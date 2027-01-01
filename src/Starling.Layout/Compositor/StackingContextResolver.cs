@@ -179,7 +179,7 @@ public static class StackingContextResolver
     private static readonly System.Collections.Frozen.FrozenSet<string> CompositingProperties =
         System.Collections.Frozen.FrozenSet.ToFrozenSet(
             ["transform", "opacity", "filter", "isolation", "perspective", "scroll-position", "contents",
-                "translate", "scale", "rotate", "transform-style",
+                "translate", "scale", "rotate", "transform-style", "contain", "content-visibility",
                 "clip-path", "mask", "mask-image", "mask-border", "mix-blend-mode", "backdrop-filter"],
             StringComparer.OrdinalIgnoreCase);
 }

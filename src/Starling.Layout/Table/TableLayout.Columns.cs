@@ -166,6 +166,22 @@ internal sealed partial class TableLayout
             foreach (var cell in firstRow.Cells)
             {
                 ResolveCellEdges(cell, available);
+                var styleWidth = cell.Box.Style?.Get(PropertyId.Width);
+                if (styleWidth is CssPercentage percentage && available > 0 && cell.Span > 1)
+                {
+                    // A spanning percentage cell contributes its percentage
+                    // value evenly to the auto columns it spans.
+                    var share = percentage.Value / cell.Span;
+                    for (var c = cell.Column; c < cell.Column + cell.Span; c++)
+                    {
+                        if (sizes.Kind(c) == ColumnKind.Auto)
+                        {
+                            sizes.Percent[c] = share;
+                        }
+                    }
+                    continue;
+                }
+
                 var width = BlockLayout.ResolveLength(cell.Box.Style, PropertyId.Width, available, viewport, allowAuto: true);
                 if (width is not { } value)
                 {
@@ -173,7 +189,7 @@ internal sealed partial class TableLayout
                 }
 
                 var each = Math.Max(0, BorderBoxWidth(cell.Box, value) - ((cell.Span - 1) * hs)) / cell.Span;
-                var percent = cell.Box.Style?.Get(PropertyId.Width) is CssPercentage && available > 0;
+                var percent = styleWidth is CssPercentage && available > 0;
                 for (var c = cell.Column; c < cell.Column + cell.Span; c++)
                 {
                     if (sizes.Kind(c) != ColumnKind.Auto)
@@ -214,13 +230,62 @@ internal sealed partial class TableLayout
             : (rented = ArrayPool<double>.Shared.Rent(length)).AsSpan(0, length);
         try
         {
+            double minimum = 0, fixedTotal = 0, percentDemand = 0, remainingPercent = 100;
+            var hasAuto = false;
             for (var i = 0; i < widths.Length; i++)
             {
                 var at = i * 5;
-                data[at] = sizes.Min[i];
-                data[at + 1] = sizes.Max[i];
-                data[at + 2] = (double)sizes.Kind(i);
-                data[at + 3] = sizes.Percent[i] is { } percent ? available * percent / 100 : sizes.Fixed[i] ?? 0;
+                var kind = sizes.Kind(i);
+                var low = fixedLayout ? 0 : sizes.Min[i];
+                var high = Math.Max(low, sizes.Max[i]);
+                var desired = 0d;
+                if (kind == ColumnKind.Percent)
+                {
+                    var percent = sizes.Percent[i]!.Value;
+                    if (!fixedLayout)
+                    {
+                        percent = Math.Clamp(percent, 0, remainingPercent);
+                        remainingPercent -= percent;
+                    }
+
+                    desired = available * percent / 100;
+                    percentDemand += Math.Max(0, desired - low);
+                }
+                else if (kind == ColumnKind.Fixed)
+                {
+                    desired = fixedLayout ? sizes.Fixed[i]!.Value : high;
+                    fixedTotal += desired;
+                }
+                else
+                {
+                    hasAuto = true;
+                }
+
+                minimum += low;
+                data[at] = low;
+                data[at + 1] = high;
+                data[at + 2] = (double)kind;
+                data[at + 3] = desired;
+            }
+
+            // CSS Tables 3 §3.9.3. Reserve the percentage guess before growing
+            // automatic tracks. Fixed layout fits percentages after lengths.
+            if (percentDemand > 0 && (fixedLayout || hasAuto))
+            {
+                var budget = Math.Max(0, available - (fixedLayout ? fixedTotal : minimum));
+                var scale = hasAuto || fixedTotal > 0 ? Math.Min(1, budget / percentDemand) : budget / percentDemand;
+                for (var at = 0; at < data.Length; at += 5)
+                {
+                    if ((ColumnKind)data[at + 2] != ColumnKind.Percent)
+                    {
+                        continue;
+                    }
+
+                    var width = data[at] + Math.Max(0, data[at + 3] - data[at]) * scale;
+                    data[at] = width;
+                    data[at + 1] = Math.Max(data[at + 1], width);
+                    data[at + 3] = width;
+                }
             }
 
 #if STARLING_BLOOD_ENGINE

@@ -179,6 +179,11 @@ public sealed record NamedPseudoElementSelector(PseudoElement Kind, string? Argu
     internal bool ImplicitWildcard { get; init; }
 }
 
+/// <summary>CSS Overflow 5 §3.2 <c>::scroll-button()</c> with its canonical
+/// direction keyword or <c>*</c>.</summary>
+public sealed record ScrollButtonSelector(string Direction)
+    : PseudoElementSelector(PseudoElement.ScrollButton, "scroll-button");
+
 /// <summary>CSS Shadow 1 §5.4 <c>::part()</c>: the elements of the
 /// originating host's shadow tree that carry every one of
 /// <paramref name="Names"/> in their part element map.</summary>
@@ -220,6 +225,9 @@ public enum PseudoElement
     ViewTransitionImagePair,
     ViewTransitionOld,
     ViewTransitionNew,
+    ScrollMarker,
+    ScrollMarkerGroup,
+    ScrollButton,
 }
 
 public static class PseudoElementHelpers
@@ -253,6 +261,9 @@ public static class PseudoElementHelpers
         "view-transition-image-pair" => PseudoElement.ViewTransitionImagePair,
         "view-transition-old" => PseudoElement.ViewTransitionOld,
         "view-transition-new" => PseudoElement.ViewTransitionNew,
+        "scroll-marker" => PseudoElement.ScrollMarker,
+        "scroll-marker-group" => PseudoElement.ScrollMarkerGroup,
+        "scroll-button" => PseudoElement.ScrollButton,
         _ => PseudoElement.Unknown,
     };
 
@@ -285,6 +296,9 @@ public static class PseudoElementHelpers
         PseudoElement.ViewTransitionImagePair => "view-transition-image-pair",
         PseudoElement.ViewTransitionOld => "view-transition-old",
         PseudoElement.ViewTransitionNew => "view-transition-new",
+        PseudoElement.ScrollMarker => "scroll-marker",
+        PseudoElement.ScrollMarkerGroup => "scroll-marker-group",
+        PseudoElement.ScrollButton => "scroll-button",
         _ => "unknown",
     };
 

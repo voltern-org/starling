@@ -52,17 +52,23 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         public double ContentHeight { get; set; }
         public double MinimumHeight { get; set; }
         public double? Baseline { get; set; }
+        public bool IgnoreContentForMinimum { get; set; }
     }
 
     private sealed record Row(Box.Box Box, List<Cell> Cells)
     {
         public double Height { get; set; }
         public double Baseline { get; set; }
+        public bool Constrained { get; set; }
+        public bool HasRowspanStart { get; set; }
     }
 
     /// <summary>A row group, or a run of rows directly in the table when
     /// <see cref="Box"/> is null.</summary>
-    private sealed record Group(Box.Box? Box, List<Row> Rows, bool IsBody = true);
+    private sealed record Group(Box.Box? Box, List<Row> Rows, bool IsBody = true)
+    {
+        public double Height { get; set; }
+    }
 
     /// <summary>Row groups in display order: the header first and the footer
     /// last (CSS 2.1 §17.2).</summary>
@@ -183,7 +189,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         {
             foreach (var row in group.Rows)
             {
-                MeasureRow(row, x, hs, available, rightToLeft, measure);
+                MeasureRow(row, x, hs, available, rightToLeft, measure, specifiedHeight.HasValue);
             }
 
             SizeRowSpans(group.Rows, vs);
@@ -194,6 +200,17 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         foreach (var group in structure.Groups)
         {
             var top = y;
+            if (group.Rows.Count == 0)
+            {
+                if (group.Box is { } emptyBox)
+                {
+                    ClearEdges(emptyBox);
+                    emptyBox.Frame = new Rect(hs, top, gridWidth, group.Height);
+                }
+                y += group.Height;
+                continue;
+            }
+
             for (var i = 0; i < group.Rows.Count; i++)
             {
                 var row = group.Rows[i];
@@ -209,7 +226,7 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             if (group.Box is { } groupBox)
             {
                 ClearEdges(groupBox);
-                groupBox.Frame = new Rect(hs, top, gridWidth, group.Rows.Count > 0 ? y - vs - top : 0);
+                groupBox.Frame = new Rect(hs, top, gridWidth, y - vs - top);
             }
         }
 
@@ -326,25 +343,54 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
     /// Measures the cells in their columns and sets the row's minimum height
     /// before distributing the height of spanning cells (CSS 2.1 §17.5.3).
     /// </summary>
-    private void MeasureRow(Row row, double[] x, double hs, double available, bool rightToLeft, bool measure)
+    private void MeasureRow(Row row, double[] x, double hs, double available, bool rightToLeft, bool measure, bool tableHasHeight)
     {
         row.Baseline = 0;
         row.Height = BlockLayout.ResolveHeight(row.Box.Style, PropertyId.Height, null, viewport, allowAuto: true) ?? 0;
+        row.Constrained = HasHeight(row.Box);
+        row.HasRowspanStart = false;
         foreach (var entry in row.Cells)
         {
             var cell = entry.Box;
             var cellWidth = x[entry.Column + entry.Span] - x[entry.Column] - hs;
             ResolveCellEdges(entry, available);
             var inner = Math.Max(0, cellWidth - cell.Padding.Horizontal - cell.Border.Horizontal);
-            entry.ContentHeight = block.LayoutItem(cell, inner, null, subgrid: default, measure);
+            var cellBasis = CellFixedContentHeight(cell);
+            if (cellBasis.HasValue || tableHasHeight)
+            {
+                var scrollable = false;
+                var other = false;
+                ScanPercentageDescendants(cell, ref scrollable, ref other);
+                // A vertical cell needs its intrinsic inline size unless a
+                // descendant needs the specified height as a percentage basis.
+                if (!scrollable && !other)
+                {
+                    cellBasis = null;
+                }
+                else if (cellBasis is null && !other)
+                {
+                    cellBasis = 0;
+                }
+            }
+
+            if (cellBasis is null && IsOrthogonalVerticalCell(cell))
+            {
+                cellBasis = VerticalCellHeight(cell, inner);
+            }
+
+            entry.ContentHeight = block.LayoutItem(cell, inner, cellBasis, subgrid: default, measure);
             var specified = BlockLayout.ContentBoxSize(
                 cell, BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true), horizontal: false) ?? 0;
-            entry.MinimumHeight = Math.Max(entry.ContentHeight, specified) + cell.Padding.Vertical + cell.Border.Vertical;
+            entry.IgnoreContentForMinimum = tableHasHeight
+                && cell.Style?.Get(PropertyId.Height) is CssPercentage or CssCalc
+                && ScrollsOverflow(cell);
+            var minimumContent = entry.IgnoreContentForMinimum ? 0 : entry.ContentHeight;
+            entry.MinimumHeight = Math.Max(minimumContent, specified) + cell.Padding.Vertical + cell.Border.Vertical;
             var left = rightToLeft ? x[^1] - x[entry.Column + entry.Span] : x[entry.Column];
             cell.Frame = new Rect(left, 0, cellWidth, 0);
             if (IsBaselineAligned(cell))
             {
-                entry.Baseline = cell.Border.Top + cell.Padding.Top + (FirstBaseline(cell) ?? entry.ContentHeight);
+                entry.Baseline = cell.Border.Top + cell.Padding.Top + (FirstBaseline(cell) ?? (entry.IgnoreContentForMinimum ? 0 : entry.ContentHeight));
                 row.Baseline = Math.Max(row.Baseline, entry.Baseline.Value);
             }
         }
@@ -356,12 +402,80 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             if (entry.Baseline is { } baseline)
             {
                 var cell = entry.Box;
+                var contentMinimum = entry.IgnoreContentForMinimum ? 0 : entry.ContentHeight;
                 entry.MinimumHeight = Math.Max(entry.MinimumHeight,
-                    row.Baseline - baseline + entry.ContentHeight + cell.Padding.Vertical + cell.Border.Vertical);
+                    row.Baseline - baseline + contentMinimum + cell.Padding.Vertical + cell.Border.Vertical);
+            }
+
+            if (entry.RowSpan == 1)
+            {
+                row.Constrained |= HasHeight(entry.Box);
+            }
+            else
+            {
+                row.HasRowspanStart = true;
             }
 
             row.Height = Math.Max(row.Height, entry.RowSpan == 1 ? entry.MinimumHeight : row.Baseline);
         }
+    }
+
+    // CSS Writing Modes 3 §7.3: only an orthogonal cell needs a fallback
+    // inline size when the row's block size is indefinite.
+    private static bool IsOrthogonalVerticalCell(Box.Box cell)
+        => IntrinsicSizes.VerticalInlineAxis(cell) && cell.Parent is { } row && !IntrinsicSizes.VerticalInlineAxis(row);
+
+    private double VerticalCellHeight(Box.Box cell, double blockSize)
+    {
+        var (_, maxInline) = block.VerticalIntrinsicInlineSizes(cell, blockSize);
+        return block.ClampHeight(cell, maxInline, null);
+    }
+
+    private static double HeightPercent(Box.Box? box)
+        => box?.Style?.Get(PropertyId.Height) is CssPercentage percent ? percent.Value / 100 : 0;
+
+    private static bool ScrollsOverflow(Box.Box box)
+        => box.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: "auto" or "scroll" }
+            || box.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: "auto" or "scroll" };
+
+    private static void ScanPercentageDescendants(Box.Box box, ref bool scrollable, ref bool other)
+    {
+        foreach (var child in box.Children)
+        {
+            if (BlockLayout.IsOutOfFlow(child.Style))
+            {
+                continue;
+            }
+
+            if (child.Style is { } style
+                && (style.Get(PropertyId.Height) is CssPercentage or CssCalc
+                    || style.Get(PropertyId.MinHeight) is CssPercentage or CssCalc
+                    || style.Get(PropertyId.MaxHeight) is CssPercentage or CssCalc))
+            {
+                if (ScrollsOverflow(child))
+                {
+                    scrollable = true;
+                }
+                else
+                {
+                    other = true;
+                }
+            }
+
+            ScanPercentageDescendants(child, ref scrollable, ref other);
+        }
+    }
+
+    private double? CellFixedContentHeight(Box.Box cell)
+    {
+        if (cell.Style?.Get(PropertyId.Height) is not (CssLength or CssNumber))
+        {
+            return null;
+        }
+
+        var height = BlockLayout.ContentBoxSize(
+            cell, BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true), horizontal: false);
+        return height is > 0 ? height : null;
     }
 
     private static double SpanHeight(List<Row> rows, int start, int span, double spacing)
@@ -394,29 +508,43 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             return;
         }
 
-        // Equal spans must keep their original row and column order.
+        // Inner spans distribute first: a cell enclosing another wins last,
+        // and cells with the same span take the taller one first.
         spanning.Sort(static (left, right) =>
         {
-            var bySpan = left.Cell.RowSpan.CompareTo(right.Cell.RowSpan);
-            if (bySpan != 0)
+            var leftSpan = left.Cell.RowSpan;
+            var rightSpan = right.Cell.RowSpan;
+            if (left.Start == right.Start && leftSpan == rightSpan)
             {
-                return bySpan;
+                var bySize = right.Cell.MinimumHeight.CompareTo(left.Cell.MinimumHeight);
+                return bySize != 0 ? bySize : left.Cell.Column.CompareTo(right.Cell.Column);
             }
-            var byRow = left.Start.CompareTo(right.Start);
-            return byRow != 0 ? byRow : left.Cell.Column.CompareTo(right.Cell.Column);
+
+            var leftEnd = left.Start + leftSpan;
+            var rightEnd = right.Start + rightSpan;
+            if (left.Start >= right.Start && leftEnd <= rightEnd)
+            {
+                return -1;
+            }
+
+            if (right.Start >= left.Start && rightEnd <= leftEnd)
+            {
+                return 1;
+            }
+
+            var byStart = left.Start.CompareTo(right.Start);
+            return byStart != 0 ? byStart : left.Cell.Column.CompareTo(right.Cell.Column);
         });
-        Span<double> tracks = rows.Count <= 64 ? stackalloc double[3 * rows.Count] : new double[3 * rows.Count];
         foreach (var (start, cell) in spanning)
         {
             var height = SpanHeight(rows, start, cell.RowSpan, spacing);
-            var extra = cell.MinimumHeight - height;
-            if (extra <= 0)
+            if (cell.MinimumHeight <= height)
             {
                 continue;
             }
 
             var target = Math.Max(0, cell.MinimumHeight - (cell.RowSpan - 1) * spacing);
-            DistributeRows(rows, start, cell.RowSpan, tracks, target, HeightMode.Span);
+            DistributeRows(rows, start, cell.RowSpan, target, rowspan: true, spacing, percentageBasis: null);
         }
     }
 
@@ -429,10 +557,12 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             var height = SpanHeight(rows, index, entry.RowSpan, spacing);
             cell.Frame = cell.Frame with { Height = height };
             var available = Math.Max(0, height - cell.Padding.Vertical - cell.Border.Vertical);
-            if (ResolveCellContents(cell, tableHasHeight))
+            if (ResolveCellContents(cell, tableHasHeight)
+                || IsOrthogonalVerticalCell(cell) && Math.Abs(available - entry.ContentHeight) > 0.01)
             {
                 var inner = Math.Max(0, cell.Frame.Width - cell.Padding.Horizontal - cell.Border.Horizontal);
-                entry.ContentHeight = block.LayoutItem(cell, inner, available, subgrid: default, measure);
+                var basis = CellFixedContentHeight(cell) ?? available;
+                entry.ContentHeight = block.LayoutItem(cell, inner, basis, subgrid: default, measure);
             }
             var slack = available - entry.ContentHeight;
             var dy = entry.Baseline is { } baseline ? row.Baseline - baseline
@@ -611,8 +741,20 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         ResolveCellEdges(entry, IntrinsicSizes.ProbeWidth);
         var cell = entry.Box;
         var edges = cell.Padding.Horizontal + cell.Border.Horizontal;
-        var min = block.MinContentWidth(cell) + edges;
-        var max = Math.Max(min, block.MaxContentWidth(cell, IntrinsicSizes.ProbeWidth) + edges);
+        double min;
+        double max;
+        if (IsOrthogonalVerticalCell(cell))
+        {
+            var (_, maxInline) = block.VerticalIntrinsicInlineSizes(cell, IntrinsicSizes.ProbeWidth);
+            var natural = Math.Max(0, block.LayoutVerticalItem(cell, maxInline, null, IntrinsicSizes.ProbeWidth, measure: true));
+            min = natural + edges;
+            max = min;
+        }
+        else
+        {
+            min = block.MinContentWidth(cell) + edges;
+            max = Math.Max(min, block.MaxContentWidth(cell, IntrinsicSizes.ProbeWidth) + edges);
+        }
         return cell.Style?.Get(PropertyId.Width) switch
         {
             CssLength length => (min, max, BorderBoxWidth(cell, BlockLayout.ToPx(length, viewport)), null),

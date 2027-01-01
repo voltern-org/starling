@@ -55,7 +55,11 @@ internal sealed partial class GridLayout
         TrackContributions? projected = null;
         if (items.Count != 0 && HasIntrinsicTrack(tracks, 0, tracks.Length))
         {
-            projected = new TrackContributions(horizontal, tracks.Length, NeedIntrinsicMinima(tracks, available));
+            projected = new TrackContributions(horizontal, tracks.Length, NeedIntrinsicMinima(tracks, available))
+            {
+                Tracks = tracks,
+                Gap = gap,
+            };
             CollectLanes(projected, specs, items, stack, gap, names, origin);
         }
         return SizeTracks(tracks, projected, available, gap, stretch,
