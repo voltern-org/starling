@@ -1097,6 +1097,31 @@ internal static partial class BloodNative
         }
     }
 
+    [LibraryImport(Library, EntryPoint = "starling_position_clip_rects")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int PositionClipRects(Span<double> data, nuint length);
+
+    internal static int? PositionClipRects(Span<double> data)
+    {
+        if (!s_available || data.Length < 8 || (data.Length - 4) % 4 != 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return PositionClipRects(data, (nuint)data.Length) switch
+            {
+                >= 0 and var count when count <= (data.Length - 4) / 4 => count,
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return null;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_absolute_alignment")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int AbsoluteAlignment(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);

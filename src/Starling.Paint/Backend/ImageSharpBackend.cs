@@ -844,7 +844,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
                 }
 
                 var rectPath = fill.PixelAlignment == FillRectPixelAlignment.SnapToDevicePixels
-                    ? ToSnappedLayoutRectPath(fill.Bounds, scale, transforms.Peek())
+                    ? ToSnappedLayoutRectPath(fill.Bounds, scale, transforms.Peek(), fill.SnapTableCells)
                     : ToRectPath(fill.Bounds);
 
                 canvas.Fill(Brushes.Solid(ToColor(fill.Color)), rectPath);
@@ -1090,7 +1090,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler, area);
         // Raster tiles meet device pixels. Gradients retain fractional coverage.
         var path = item.Radii.IsZero && item.Image is BackgroundTileImage.Raster
-            ? ToSnappedLayoutRectPath(area, scale, current)
+            ? ToSnappedLayoutRectPath(area, scale, current, snapTableCells: false)
             : BuildClipPath(area, item.Radii);
         FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
     }
@@ -1750,7 +1750,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
     private static RectanglePolygon ToRectPath(LayoutRect r)
         => new(ToRectF(r));
 
-    private static RectanglePolygon ToSnappedLayoutRectPath(LayoutRect rect, float scale, Matrix2D transform)
+    private static RectanglePolygon ToSnappedLayoutRectPath(LayoutRect rect, float scale, Matrix2D transform, bool snapTableCells)
     {
         if (transform.B != 0 || transform.C != 0 || transform.A == 0 || transform.D == 0)
         {
@@ -1760,7 +1760,19 @@ internal sealed partial class ImageSharpBackend : IDisposable
         // Snap in device space, then map the edges back to the canvas's local space.
         var ratio = scale > 0 ? scale : 1f;
         double Snap(double edge, double stretch, double offset)
-            => (Math.Round((edge * stretch + offset) * ratio) / ratio - offset) / stretch;
+        {
+            var device = (edge * stretch + offset) * ratio;
+            if (snapTableCells)
+            {
+                device = Math.Round(Math.Floor((device * 4d) + 0.5d) / 4d, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                device = Math.Round(device);
+            }
+
+            return (device / ratio - offset) / stretch;
+        }
 
         var x = Snap(rect.X, transform.A, transform.E);
         var y = Snap(rect.Y, transform.D, transform.F);

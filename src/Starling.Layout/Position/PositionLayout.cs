@@ -336,9 +336,11 @@ internal sealed partial class PositionLayout
 
         // CSS Position 3 §2.1: an inline ancestor's containing block spans
         // its line fragments rather than a border box of its own.
+        List<Rect>? containingBlockFragments = null;
         if (TryInlineContainingBlock(box, out var inlineContainingBlock))
         {
             paddingBoxRect = inlineContainingBlock.Bounds;
+            containingBlockFragments = inlineContainingBlock.Columns;
         }
 
         var props = PropsOf(box);
@@ -513,6 +515,12 @@ internal sealed partial class PositionLayout
             box.FixedToViewport = props.Kind == PositionKind.Fixed && found is null;
             box.SetContainingBlock(outOfFlow: true, found?.Box);
             var cb = found?.PaddingBox ?? _initialContainingBlock;
+            var containingStyle = found?.Box.Style ?? initialStyle;
+            if (found?.Fragments is { Count: > 1 } fragments
+                && SelectContainingFragment(props, fragments, ModeOf(containingStyle), containingStyle) is { } selected)
+            {
+                cb = selected;
+            }
             List<Rect>? containingFragments = null;
             if (found is { } foundInline && TryInlineContainingBlock(foundInline.Box, out var inlineBlock) && inlineBlock.Columns is { } inlineColumns)
             {
@@ -539,7 +547,6 @@ internal sealed partial class PositionLayout
                 box.SetStaticPosition(x, y, fromRight, fromBottom);
             }
 
-            var containingStyle = found?.Box.Style ?? initialStyle;
             var originalStyle = box.Style;
             try
             {
@@ -615,7 +622,24 @@ internal sealed partial class PositionLayout
         var containsFixed = ContainsFixedDescendants(box, box.Style);
         if (props.IsContainingBlockForAbsolute || containsFixed)
         {
-            ancestorStack.Push(new ContainingBlock(box, paddingBoxRect, containsFixed));
+            var fragments = containingBlockFragments;
+            if (box is not InlineBox && box.BlockFragments is { Count: > 1 } blockFragments)
+            {
+                var list = new List<Rect>(blockFragments.Count);
+                foreach (var fragment in blockFragments)
+                {
+                    var edges = fragment.SliceEdges(box.Border);
+                    list.Add(new Rect(
+                        borderBoxDocX + fragment.BorderBox.X + edges.Left,
+                        borderBoxDocY + fragment.BorderBox.Y + edges.Top,
+                        fragment.BorderBox.Width - edges.Horizontal,
+                        fragment.BorderBox.Height - edges.Vertical));
+                }
+
+                fragments = list;
+            }
+
+            ancestorStack.Push(new ContainingBlock(box, paddingBoxRect, containsFixed, fragments));
         }
 
         // A scroll container rebinds sticky descendants to itself: they stick
@@ -982,7 +1006,41 @@ internal sealed partial class PositionLayout
 
     /// <summary>An ancestor's padding box that positioned descendants resolve
     /// against, and whether fixed descendants use it too.</summary>
-    private readonly record struct ContainingBlock(Box.Box Box, Rect PaddingBox, bool ContainsFixed);
+    private readonly record struct ContainingBlock(Box.Box Box, Rect PaddingBox, bool ContainsFixed,
+        IReadOnlyList<Rect>? Fragments = null);
+
+    // A fragmented containing block has one padding box per fragment. The
+    // block-axis inset selects the fragment at that edge of the block flow.
+    private static Rect? SelectContainingFragment(PositionedProps props, IReadOnlyList<Rect> fragments,
+        WritingMode mode, ComputedStyle? style)
+    {
+        Inset start, end;
+        if (mode is WritingMode.HorizontalTb)
+        {
+            start = props.Top;
+            end = props.Bottom;
+        }
+        else
+        {
+            var (reverseX, _) = ReversedAxes(mode, style);
+            start = reverseX ? props.Right : props.Left;
+            end = reverseX ? props.Left : props.Right;
+        }
+
+        var startSet = start.Resolve(1) is not null;
+        var endSet = end.Resolve(1) is not null;
+        if (startSet && !endSet)
+        {
+            return fragments[0];
+        }
+
+        if (endSet && !startSet)
+        {
+            return fragments[^1];
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// A text box shares the style of the element box that holds it, and that

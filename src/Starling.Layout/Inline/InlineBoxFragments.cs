@@ -694,14 +694,7 @@ public static class InlineBoxFragments
 
     private static void CollectVerticalRuns(Box.Box box, List<VerticalRun> runs)
     {
-        if (box is InlineBox { EmptyAnchor: { } anchor })
-        {
-            foreach (var fragment in anchor.Fragments)
-            {
-                runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height, fragment.Baseline));
-            }
-        }
-
+        var before = runs.Count;
         foreach (var child in box.Children)
         {
             switch (child)
@@ -709,6 +702,13 @@ public static class InlineBoxFragments
                 case TextBox text:
                     foreach (var fragment in text.Fragments)
                     {
+                        // Collapsed white space has no advance along a vertical
+                        // line and must not stretch the inline box around it.
+                        if (fragment.Height <= 0)
+                        {
+                            continue;
+                        }
+
                         runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height, fragment.Baseline));
                     }
 
@@ -716,6 +716,14 @@ public static class InlineBoxFragments
                 case InlineBox nested when IsFlowInline(nested):
                     CollectVerticalRuns(nested, runs);
                     break;
+            }
+        }
+
+        if (runs.Count == before && box is InlineBox { EmptyAnchor: { } anchor })
+        {
+            foreach (var fragment in anchor.Fragments)
+            {
+                runs.Add(new VerticalRun(fragment.ColumnIndex, fragment.X, fragment.Width, fragment.Y, fragment.Height, fragment.Baseline));
             }
         }
     }

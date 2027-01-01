@@ -84,7 +84,7 @@ internal sealed partial class CpuScene(MemoryStream images, CancellationToken ca
                     break;
                 case FillRect fill:
                     var bounds = fill.PixelAlignment == FillRectPixelAlignment.SnapToDevicePixels
-                        ? Snap(fill.Bounds, matrix) : fill.Bounds;
+                        ? Snap(fill.Bounds, matrix, fill.SnapTableCells) : fill.Bounds;
                     Paint(new ClipShape.RoundedBox(bounds, default), fill.Color);
                     break;
                 case FillRoundedRect fill:
@@ -150,17 +150,21 @@ internal sealed partial class CpuScene(MemoryStream images, CancellationToken ca
         }
     }
 
-    private static Rect Snap(Rect bounds, Matrix2D matrix)
+    private static Rect Snap(Rect bounds, Matrix2D matrix, bool snapTableCells)
     {
         if (matrix.B != 0 || matrix.C != 0 || matrix.A == 0 || matrix.D == 0)
         {
             return bounds;
         }
 
-        var x = Math.Round(bounds.X * matrix.A + matrix.E);
-        var y = Math.Round(bounds.Y * matrix.D + matrix.F);
+        double Snap(double value)
+            => snapTableCells
+                ? Math.Round(Math.Floor((value * 4d) + 0.5d) / 4d, MidpointRounding.AwayFromZero)
+                : Math.Round(value);
+        var x = Snap(bounds.X * matrix.A + matrix.E);
+        var y = Snap(bounds.Y * matrix.D + matrix.F);
         return new Rect((x - matrix.E) / matrix.A, (y - matrix.F) / matrix.D,
-            (Math.Round(bounds.Right * matrix.A + matrix.E) - x) / matrix.A,
-            (Math.Round(bounds.Bottom * matrix.D + matrix.F) - y) / matrix.D);
+            (Snap(bounds.Right * matrix.A + matrix.E) - x) / matrix.A,
+            (Snap(bounds.Bottom * matrix.D + matrix.F) - y) / matrix.D);
     }
 }

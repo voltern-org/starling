@@ -34,7 +34,7 @@ public sealed partial class PageInput
         var page = _laidOut();
         if (BoxOfNearest(page, target) is not { Style: { } style } box || !ReferenceEquals(box.Element, target)
             || box.Frame.Width <= 0 || box.Frame.Height <= 0
-            || !new BoxGeometry(page.ScrollState).ToViewport(box).TryMapBack(x, y, out var localX, out var localY))
+            || !new BoxGeometry(page.ScrollState, false).ToViewport(box).TryMapBack(x, y, out var localX, out var localY))
         {
             return null;
         }

@@ -1103,6 +1103,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             _repaintControls.UnionWith(page.Document.ControlValueWrites);
             page.Document.ClearControlValueWrites();
+            AdoptScriptLayout();
             _styledInputs = current;
             return;
         }

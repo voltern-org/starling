@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
 using Starling.Dom.Editing;
+using Starling.Js.Hosting;
 
 namespace Starling.Engine;
 
@@ -36,5 +37,11 @@ public sealed partial class PageInput
     }
 
     private void RevealTextControlCaret(Element control)
-        => FindTextControl(control)?.RevealCaret();
+    {
+        FindTextControl(control)?.RevealCaret();
+        if (_laidOut().Scripting?.LayoutHost is { } host)
+        {
+            ElementScrolling.IntoView(host, control, ScrollAlign.Nearest, ScrollAlign.Nearest);
+        }
+    }
 }

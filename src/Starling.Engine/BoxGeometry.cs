@@ -28,14 +28,16 @@ internal readonly record struct FrameLayoutInputs(int Width, int Height, int Sty
 /// Maps boxes of the laid-out tree to the coordinate spaces script reads:
 /// <see cref="ViewportRect"/> for client rects and <see cref="LayoutPoint"/>
 /// for offset metrics. Viewport maps go through
-/// <see cref="BoxCoordinates.Map"/>, the rules paint and hit testing share,
+/// <see cref="BoxCoordinates.Map(Box, Box?, TransformInputs, ScrollStateStore?, bool)"/>, the rules paint and hit testing share,
 /// with each box's current style, which is the one paint uses. The walks are
 /// proportional to the box's depth and allocate nothing.
 /// </summary>
 /// <param name="scrollState">The scroll offsets and sticky shifts; null maps unscrolled.</param>
+/// <param name="ignoreSticky">When true, sticky shifts do not move the mapped box.</param>
 /// <param name="styleOf">The style each box's transforms are read from in
 /// place of its own; null from it, or no function, reads the box's own.</param>
-internal sealed class BoxGeometry(ScrollStateStore? scrollState, Func<Box, Starling.Css.Cascade.ComputedStyle?>? styleOf = null)
+internal sealed class BoxGeometry(ScrollStateStore? scrollState, bool ignoreSticky,
+    Func<Box, Starling.Css.Cascade.ComputedStyle?>? styleOf = null)
 {
     private readonly TransformInputs _inputs = new(styleOf is null ? static b => b.Style : b => styleOf(b) ?? b.Style,
         scrollState is null ? null : scrollState.GetOffset);
@@ -43,12 +45,12 @@ internal sealed class BoxGeometry(ScrollStateStore? scrollState, Func<Box, Starl
     /// <summary>The map from <paramref name="box"/>'s border-box space to the
     /// viewport, through every transform, sticky shift and scroll offset that
     /// moves its painted pixels. Overflow does not clip.</summary>
-    public BoxMap ToViewport(Box box) => BoxCoordinates.Map(box, ancestor: null, _inputs, scrollState);
+    public BoxMap ToViewport(Box box) => BoxCoordinates.Map(box, ancestor: null, _inputs, scrollState, ignoreSticky);
 
     /// <summary>The map from <paramref name="box"/>'s border-box space to
     /// <paramref name="ancestor"/>'s, including the ancestor's scroll offset
     /// when it is in the box's containing block chain.</summary>
-    public BoxMap ToAncestor(Box box, Box ancestor) => BoxCoordinates.Map(box, ancestor, _inputs, scrollState);
+    public BoxMap ToAncestor(Box box, Box ancestor) => BoxCoordinates.Map(box, ancestor, _inputs, scrollState, ignoreSticky);
 
     /// <summary>The bounding box in the viewport of <paramref name="local"/>,
     /// a rect relative to the border-box origin of <paramref name="box"/>.</summary>

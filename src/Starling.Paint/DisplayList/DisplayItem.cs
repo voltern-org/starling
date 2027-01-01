@@ -22,7 +22,13 @@ public enum FillRectPixelAlignment
     SnapToDevicePixels,
 }
 
-public sealed record FillRect(Rect Bounds, CssColor Color, FillRectPixelAlignment PixelAlignment) : DisplayItem;
+public sealed record FillRect(Rect Bounds, CssColor Color, FillRectPixelAlignment PixelAlignment) : DisplayItem
+{
+    /// <summary>With <see cref="FillRectPixelAlignment.SnapToDevicePixels"/>, snaps each edge to a
+    /// quarter-pixel grid before rounding halves away from zero, so fractional table cells keep
+    /// stable shared edges.</summary>
+    public bool SnapTableCells { get; init; }
+}
 
 public sealed record StrokeRect(Rect Bounds, CssColor Color, double Width) : DisplayItem;
 

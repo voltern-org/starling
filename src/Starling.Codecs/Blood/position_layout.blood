@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Position 3 §2.1 and CSS Break 3 §4: a positioned box whose containing
+// block is a fragmented inline box keeps only the parts of its border box in
+// each column fragment. Input: box border rect, then one rect per column,
+// each as x, y, width, height. Intersections overwrite the column slots in
+// place and the return value is their count, or -1 for invalid input.
+// Output rects keep input order.
+@export("starling_position_clip_rects")
+pub fn position_clip_rects(mut data: [f64]) -> i32 {
+    if data.len() < 8 || (data.len() - 4) % 4 != 0 {
+        return -1
+    }
+    let bx = data[0]
+    let by = data[1]
+    let bw = data[2]
+    let bh = data[3]
+    if !std.f64.is_finite(bx) || !std.f64.is_finite(by) || !std.f64.is_finite(bw) || !std.f64.is_finite(bh)
+        || bw < 0.0 || bh < 0.0 {
+        return -1
+    }
+    let bx1 = bx + bw
+    let by1 = by + bh
+    let count = (data.len() - 4) / 4
+    let out = 0u64
+    let i = 0u64
+    while i < count {
+        let cx = data[4 + i * 4]
+        let cy = data[5 + i * 4]
+        let cw = data[6 + i * 4]
+        let ch = data[7 + i * 4]
+        if std.f64.is_finite(cx) && std.f64.is_finite(cy) && std.f64.is_finite(cw) && std.f64.is_finite(ch)
+            && cw >= 0.0 && ch >= 0.0 {
+            let left = std.f64.max(bx, cx)
+            let top = std.f64.max(by, cy)
+            let right = std.f64.min(bx1, cx + cw)
+            let bottom = std.f64.min(by1, cy + ch)
+            if right > left && bottom > top {
+                let at = 4 + out * 4
+                data[at] = left
+                data[at + 1] = top
+                data[at + 2] = right - left
+                data[at + 3] = bottom - top
+                out = out + 1
+            }
+        }
+        i = i + 1
+    }
+    out.to_i32()
+}

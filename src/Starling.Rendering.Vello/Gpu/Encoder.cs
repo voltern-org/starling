@@ -587,8 +587,20 @@ internal static class GpuCommands
                 return b;
             }
 
-            double Snap(double edge, double stretch, double offset) =>
-                (Math.Round((edge * stretch + offset) * scale) / scale - offset) / stretch;
+            double Snap(double edge, double stretch, double offset)
+            {
+                var edgeDevice = (edge * stretch + offset) * scale;
+                if (fill.SnapTableCells)
+                {
+                    edgeDevice = Math.Round(Math.Floor((edgeDevice * 4d) + 0.5d) / 4d, MidpointRounding.AwayFromZero);
+                }
+                else
+                {
+                    edgeDevice = Math.Round(edgeDevice);
+                }
+
+                return (edgeDevice / scale - offset) / stretch;
+            }
 
             var x = Snap(b.X, m.A, m.E);
             var y = Snap(b.Y, m.D, m.F);

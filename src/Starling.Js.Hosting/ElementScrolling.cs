@@ -126,7 +126,7 @@ public static class ElementScrolling
     /// step reads the element's position again, so it sees the inner steps.</summary>
     public static void IntoView(ILayoutHost host, Element e, ScrollAlign blockAlign, ScrollAlign inlineAlign)
     {
-        if (!host.TryGetBoundingClientRect(e, out _) || ContentVisibility.HasSkippedAncestor(host, e))
+        if (!host.TryGetBoundingClientRectWithoutSticky(e, out _) || ContentVisibility.HasSkippedAncestor(host, e))
         {
             return;
         }
@@ -139,7 +139,7 @@ public static class ElementScrolling
                 break;
             }
 
-            if (!host.TryGetScrollMetrics(p, out var m) || !host.TryGetBoundsInAncestor(e, p, out var target))
+            if (!host.TryGetScrollMetrics(p, out var m) || !host.TryGetBoundsInAncestorWithoutSticky(e, p, out var target))
             {
                 continue;
             }
@@ -177,7 +177,7 @@ public static class ElementScrolling
         }
 
         var root = host.GetRootScrollMetrics();
-        if ((root.ClientWidth > 0 || root.ClientHeight > 0) && host.TryGetBoundingClientRect(e, out var viewTarget))
+        if ((root.ClientWidth > 0 || root.ClientHeight > 0) && host.TryGetBoundingClientRectWithoutSticky(e, out var viewTarget))
         {
             var nx = ResolveScrollAlign(inlineAlign, root.ScrollLeft, root.ScrollLeft + viewTarget.X, viewTarget.Width, root.ClientWidth);
             var ny = ResolveScrollAlign(blockAlign, root.ScrollTop, root.ScrollTop + viewTarget.Y, viewTarget.Height, root.ClientHeight);

@@ -20,6 +20,7 @@ Package {
             "starling_bidi_levels",
             "starling_block_alignment",
             "starling_block_justification",
+            "starling_position_clip_rects",
             "starling_calc_order_i32",
             "starling_canvas_baselines_f64",
             "starling_canvas_color_f64",

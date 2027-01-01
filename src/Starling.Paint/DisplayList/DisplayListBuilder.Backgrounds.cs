@@ -159,11 +159,17 @@ public sealed partial class DisplayListBuilder
             if (colorRect.Width > 0 && colorRect.Height > 0)
             {
                 // Inline decorations follow fractional glyph and border edges.
-                var alignment = BackgroundColorSnaps(box, current)
+                var snap = BackgroundColorSnaps(box, current);
+                var alignment = snap
                     ? FillRectPixelAlignment.SnapToDevicePixels
                     : FillRectPixelAlignment.Preserve;
                 DisplayItem fill = colorRadii.IsZero
                     ? new FillRect(colorRect, color, alignment)
+                    {
+                        SnapTableCells = snap
+                            && style.Get(PropertyId.Display) is CssKeyword { Name: "table-cell" }
+                            && style.Get(PropertyId.BorderCollapse) is not CssKeyword { Name: "collapse" },
+                    }
                     : new FillRoundedRect(colorRect, colorRadii, color);
                 Emit(list, fill, colorRect, current, cull);
             }

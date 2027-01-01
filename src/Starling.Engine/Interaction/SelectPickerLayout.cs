@@ -155,7 +155,7 @@ internal sealed class SelectPickerLayout
             return null;
         }
 
-        var geometry = new BoxGeometry(page.ScrollState);
+        var geometry = new BoxGeometry(page.ScrollState, false);
         var select = geometry.ToViewport(box, new Rect(0, 0, box.Frame.Width, box.Frame.Height));
         var measured = Measure(page, open.Select, style);
         var viewportWidth = page.Viewport.Width;

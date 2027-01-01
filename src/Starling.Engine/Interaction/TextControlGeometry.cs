@@ -156,7 +156,7 @@ internal sealed class TextControlGeometry
     /// <paramref name="y"/>), or null when the control is seen edge-on there.</summary>
     public (int Offset, CaretAffinity Affinity)? PositionAtViewportPoint(double x, double y)
     {
-        if (!new BoxGeometry(_scroll).ToViewport(Box).TryMapBack(x, y, out var localX, out var localY))
+        if (!new BoxGeometry(_scroll, false).ToViewport(Box).TryMapBack(x, y, out var localX, out var localY))
         {
             return null;
         }

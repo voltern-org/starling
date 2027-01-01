@@ -30,6 +30,10 @@ public interface ILayoutHost
     /// box, as for <c>display: none</c> or a detached element.</summary>
     bool TryGetBoundingClientRect(Element element, out ViewportRect rect);
 
+    /// <summary>The element's bounding rect without the sticky translation.
+    /// Default: the painted bounding rect.</summary>
+    bool TryGetBoundingClientRectWithoutSticky(Element element, out ViewportRect rect) => TryGetBoundingClientRect(element, out rect);
+
     /// <summary>CSSOM View <c>getClientRects</c>: appends one border-box rect
     /// per box fragment of <paramref name="element"/>, one per line for a
     /// <c>display: inline</c> box. Appends nothing when the element has no box.
@@ -105,6 +109,11 @@ public interface ILayoutHost
         bounds = default;
         return false;
     }
+
+    /// <summary>The element's bounds in its ancestor's space without sticky translation.
+    /// Default: the painted bounds in the ancestor.</summary>
+    bool TryGetBoundsInAncestorWithoutSticky(Element element, Element ancestor, out ViewportRect bounds)
+        => TryGetBoundsInAncestor(element, ancestor, out bounds);
 
     /// <summary>
     /// Geometry Interfaces <c>convertPointFromNode</c>: maps the point

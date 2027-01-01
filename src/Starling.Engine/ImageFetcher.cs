@@ -152,11 +152,79 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         if (OwnsRequests(element))
         {
+            if (TryResolveDataUrlFallback(element, out image))
+            {
+                return true;
+            }
+
             image = default;
             return false;
         }
 
         return _byElement.TryGetValue(element, out image);
+    }
+
+    // A data: URL needs no I/O. Layout and synchronous geometry may read a
+    // simple <img> before the live image update microtask runs, as browsers do.
+    private bool TryResolveDataUrlFallback(Element element, out ResolvedImage image)
+    {
+        image = default;
+        if (_live is not { IsDetached: false }
+            || element.LocalName != "img"
+            || element.Namespace != Element.HtmlNamespace
+            || element.GetAttribute("crossorigin") is not null
+            || !string.IsNullOrEmpty(element.GetAttribute("srcset"))
+            || element.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace }
+            || element.GetAttribute("src") is not { Length: > 0 } raw
+            || ResolveAbsolute(raw, element.OwnerDocument?.BaseUrl) is not { IsData: true } url
+            || WasBlocked(element, url, ImageCorsMode.NoCors))
+        {
+            return false;
+        }
+
+        var metadata = ImageRequest with { InitiatorType = element.LocalName };
+        if (_client.Csp.BlocksRequest(metadata, "", url, url, 0))
+        {
+            return false;
+        }
+
+        var key = RequestKey(url, ImageCorsMode.NoCors);
+        if (!_fetched.TryGetValue(key, out var fetched))
+        {
+            if (!DataUrl.TryDecode(url, out var payload) || payload.Bytes.Length > _limits.MaxResponseBytes)
+            {
+                return false;
+            }
+
+            ImageSource decoded;
+            try
+            {
+                decoded = Decode(payload.Bytes, Pixels);
+            }
+            catch (Exception ex) when (ex is ImageDecodeException or SvgDecodeException)
+            {
+                ImageFetcherLog.ImageDecodeFailed(_log, ex, url.ToString());
+                return false;
+            }
+
+            if (_disposed)
+            {
+                (decoded as IDisposable)?.Dispose();
+                return false;
+            }
+
+            fetched = new FetchedImage(decoded, true, url);
+            if (!Admit(key, fetched, indexUrl: true))
+            {
+                (decoded as IDisposable)?.Dispose();
+                ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), Pixels.CapacityBytes);
+                return false;
+            }
+        }
+
+        Claim(fetched.Image, element);
+        image = new ResolvedImage(fetched.Image.Natural, fetched.Image);
+        return true;
     }
 
     /// <summary>

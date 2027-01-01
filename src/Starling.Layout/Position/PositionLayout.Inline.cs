@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Cascade;
 using Starling.Css.Values;
 using Starling.Layout.Block;
 using Starling.Layout.Box;
@@ -126,12 +127,18 @@ internal sealed partial class PositionLayout
         var vertical = mode is not WritingMode.HorizontalTb;
         Box.Box? container = null;
         ColumnLayout columns = default;
+        ComputedStyle? blockStyle = null;
         var inlineExtent = 0d;
         for (var parent = inline.Parent; parent is not null; parent = parent.Parent)
         {
             if (parent.Style is not { } style)
             {
                 continue;
+            }
+
+            if (blockStyle is null && parent is not InlineBox)
+            {
+                blockStyle = style;
             }
 
             inlineExtent = vertical
@@ -149,6 +156,12 @@ internal sealed partial class PositionLayout
         {
             return false;
         }
+
+        var directionStyle = blockStyle ?? container.Style;
+        var containerMode = ModeOf(directionStyle);
+        var (containerX, containerY) = ReversedAxes(containerMode, directionStyle);
+        reversedInline = containerMode is WritingMode.HorizontalTb ? containerX : containerY;
+        vertical = containerMode is not WritingMode.HorizontalTb;
 
         var (containerOriginX, containerOriginY) = BoxCoordinates.LayoutOrigin(container);
         var contentX = containerOriginX + container.Border.Left + container.Padding.Left;
@@ -284,39 +297,96 @@ internal sealed partial class PositionLayout
 
     private void FragmentInlineColumns(Box.Box box, List<Rect> columnFragments, double parentContentOriginX, double parentContentOriginY)
     {
-        var margin = box.Margin;
-        var rects = new List<Rect>();
+        var count = columnFragments.Count;
+        var data = new double[4 + (count * 4)];
+        data[0] = parentContentOriginX + box.Frame.X;
+        data[1] = parentContentOriginY + box.Frame.Y;
+        data[2] = box.Frame.Width;
+        data[3] = box.Frame.Height;
+        for (var i = 0; i < count; i++)
+        {
+            var fragment = columnFragments[i];
+            data[4 + (i * 4)] = fragment.X;
+            data[(4 + (i * 4)) + 1] = fragment.Y;
+            data[(4 + (i * 4)) + 2] = fragment.Width;
+            data[(4 + (i * 4)) + 3] = fragment.Height;
+        }
+
+        var clipped = ClipColumnFragments(data, count);
+        if (clipped <= 1)
+        {
+            return;
+        }
+
         var left = double.PositiveInfinity;
         var top = double.PositiveInfinity;
         var right = double.NegativeInfinity;
         var bottom = double.NegativeInfinity;
-        foreach (var fragment in columnFragments)
+        for (var i = 0; i < clipped; i++)
         {
-            var rect = new Rect(
-                fragment.X + margin.Left,
-                fragment.Y + margin.Top,
-                Math.Max(0, fragment.Width - margin.Horizontal),
-                Math.Max(0, fragment.Height - margin.Vertical));
-            rects.Add(rect);
-            left = Math.Min(left, rect.X);
-            top = Math.Min(top, rect.Y);
-            right = Math.Max(right, rect.Right);
-            bottom = Math.Max(bottom, rect.Bottom);
+            var x = data[4 + (i * 4)];
+            var y = data[(4 + (i * 4)) + 1];
+            var width = data[(4 + (i * 4)) + 2];
+            var height = data[(4 + (i * 4)) + 3];
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x + width);
+            bottom = Math.Max(bottom, y + height);
         }
 
-        var blocks = new List<BlockFragment>();
-        for (var i = 0; i < rects.Count; i++)
+        var blocks = new List<BlockFragment>(clipped);
+        for (var i = 0; i < clipped; i++)
         {
-            var rect = rects[i];
+            var x = data[4 + (i * 4)];
+            var y = data[(4 + (i * 4)) + 1];
+            var width = data[(4 + (i * 4)) + 2];
+            var height = data[(4 + (i * 4)) + 3];
             blocks.Add(new BlockFragment(
-                new Rect(rect.X - left, rect.Y - top, rect.Width, rect.Height),
+                new Rect(x - left, y - top, width, height),
                 IsFirst: i == 0,
-                IsLast: i == rects.Count - 1,
+                IsLast: i == clipped - 1,
                 BlockOffset: 0,
                 BlockFragmentAxis.TopToBottom));
         }
 
         box.Frame = new Rect(left - parentContentOriginX, top - parentContentOriginY, right - left, bottom - top);
         box.BlockFragments = blocks;
+    }
+
+    private static int ClipColumnFragments(Span<double> data, int columns)
+    {
+#if STARLING_BLOOD_ENGINE
+        if (Starling.Codecs.BloodNative.PositionClipRects(data) is { } count && count <= columns)
+        {
+            return count;
+        }
+#endif
+        var boxX = data[0];
+        var boxY = data[1];
+        var boxRight = boxX + data[2];
+        var boxBottom = boxY + data[3];
+        var clipped = 0;
+        for (var i = 0; i < columns; i++)
+        {
+            var x = data[4 + (i * 4)];
+            var y = data[(4 + (i * 4)) + 1];
+            var width = data[(4 + (i * 4)) + 2];
+            var height = data[(4 + (i * 4)) + 3];
+            var left = Math.Max(boxX, x);
+            var top = Math.Max(boxY, y);
+            var right = Math.Min(boxRight, x + width);
+            var bottom = Math.Min(boxBottom, y + height);
+            if (right > left && bottom > top && double.IsFinite(left) && double.IsFinite(top)
+                && double.IsFinite(right) && double.IsFinite(bottom))
+            {
+                data[4 + (clipped * 4)] = left;
+                data[(4 + (clipped * 4)) + 1] = top;
+                data[(4 + (clipped * 4)) + 2] = right - left;
+                data[(4 + (clipped * 4)) + 3] = bottom - top;
+                clipped++;
+            }
+        }
+
+        return clipped;
     }
 }

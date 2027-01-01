@@ -1718,6 +1718,46 @@ public sealed partial class StarlingEngine
             ? bitmap : lease.ExportAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Paints each printed page of <paramref name="page"/> to CPU pixels at
+    /// <paramref name="scale"/> device pixels per CSS pixel. The page's
+    /// viewport is the page content box; pages are the viewport-height
+    /// slices of the document down to the root box, and viewport-fixed boxes
+    /// repeat at the top of every page. The caller owns the bitmaps.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive.</exception>
+    public IReadOnlyList<Starling.Common.Image.RenderedBitmap> RenderPrintPages(LaidOutPage page, float scale)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        if (!float.IsFinite(scale) || scale <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, "The device scale must be finite and positive.");
+        }
+
+        var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
+        var pageCount = Math.Max(1, (int)Math.Ceiling(page.Root.Frame.Height / viewport.Height));
+        var pages = new List<Starling.Common.Image.RenderedBitmap>(pageCount);
+        try
+        {
+            for (var i = 0; i < pageCount; i++)
+            {
+                var clip = new Starling.Layout.Rect(0, i * viewport.Height, viewport.Width, viewport.Height);
+                pages.Add(_layout.Renderer.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts, clipViewport: clip));
+            }
+
+            return pages;
+        }
+        catch
+        {
+            foreach (var bitmap in pages)
+            {
+                bitmap.Dispose();
+            }
+
+            throw;
+        }
+    }
+
     internal Starling.Common.Image.IFrameLease<Starling.Common.Image.BitmapView> AcquireViewport(
         LaidOutPage page, float scale, ViewportEditing? editing, ScrollbarMode scrollbars)
     {

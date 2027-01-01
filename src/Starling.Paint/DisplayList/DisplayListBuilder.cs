@@ -3088,6 +3088,8 @@ public sealed partial class DisplayListBuilder
         return baseStyle;
     }
 
+    private static double Snap(double value) => Math.Floor(value + 0.5);
+
     private static Matrix2D UprightGlyphs(TextFragment run, double width, double em, double ascent, out double baseline)
     {
         var compress = run.Form == VerticalForm.Combined;
@@ -3123,6 +3125,8 @@ public sealed partial class DisplayListBuilder
         {
             return;
         }
+
+        frameX = Snap(frameX);
 
         // CSS Text Decoration 3 — each styled run shares a decoration and shadow.
         var decorations = ResolveDecorations(text, style, color, computedSize, spec, styleOverride);
@@ -3163,8 +3167,8 @@ public sealed partial class DisplayListBuilder
             if (frag.Sideways)
             {
                 sidewaysTransform = frag.Counterclockwise
-                    ? new Matrix2D(0, -1, 1, 0, frameX + frag.X, frameY + frag.Y + frag.Height)
-                    : new Matrix2D(0, 1, -1, 0, frameX + frag.X + frag.Width, frameY + frag.Y);
+                    ? new Matrix2D(0, -1, 1, 0, frameX + frag.X, Snap(frameY + frag.Y + frag.Height))
+                    : new Matrix2D(0, 1, -1, 0, frameX + frag.X + frag.Width, Snap(frameY + frag.Y));
                 runMatrix = currentTransform.Multiply(sidewaysTransform);
                 run = frag with { X = 0, Y = 0, Width = frag.Height, Height = frag.Width };
                 runX = 0;
@@ -3274,7 +3278,8 @@ public sealed partial class DisplayListBuilder
 
             void EmitGlyphs(CssColor glyphColor, CssTextShadow glyphShadow)
             {
-                var baselineY = Math.Floor(y + frag.Y + 0.5) + frag.Baseline;
+                var drawX = x + frag.X;
+                var baselineY = Snap(y + frag.Y) + frag.Baseline;
                 var upright = frag.Sideways && frag.Form != VerticalForm.Sideways;
                 var width = upright && frag.Shaped is { } shaped ? shaped.Advance : frag.Width;
                 var correction = upright ? UprightGlyphs(frag, width, fontSize, text.UprightAscent, out baselineY) : Matrix2D.Identity;
@@ -3283,7 +3288,7 @@ public sealed partial class DisplayListBuilder
                 // (≈ font size above the baseline) and a small descent below so the
                 // AABB safely encloses the rasterized glyphs.
                 var glyphBounds = new Rect(
-                    x + frag.X,
+                    drawX,
                     baselineY - fontSize,
                     width,
                     fontSize * 1.3d);
@@ -3291,7 +3296,7 @@ public sealed partial class DisplayListBuilder
                 var textItem = new DrawText
                 {
                     Text = frag.Text,
-                    X = x + frag.X,
+                    X = drawX,
                     BaselineY = baselineY,
                     FontSize = fontSize,
                     Color = glyphColor,

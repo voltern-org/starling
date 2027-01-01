@@ -221,7 +221,7 @@ public sealed partial class PageSession
             selected = null;
         }
 
-        var geometry = new BoxGeometry(page.ScrollState);
+        var geometry = new BoxGeometry(page.ScrollState, false);
         var root = page.ScrollState.Root;
         var rects = new List<Starling.Layout.Rect>();
         var area = 0d;
@@ -548,7 +548,7 @@ public sealed partial class PageSession
         var complete = changing is not null && page.LayoutSessionIfAny is { } session;
         if (complete)
         {
-            var geometry = new BoxGeometry(page.ScrollState, page.FrameStyleLookup);
+            var geometry = new BoxGeometry(page.ScrollState, false, page.FrameStyleLookup);
             var root = page.ScrollState.Root;
             foreach (var element in changing!)
             {

@@ -54,6 +54,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // The boxes of ::before and ::after, by originating element.
     private readonly Dictionary<(Element Element, PseudoElement Pseudo), Box> _indexedGenerated = [];
     private readonly BoxGeometry _geometry;
+    private readonly BoxGeometry _unshiftedGeometry;
     private readonly List<Box> _moved = [];
     private readonly HashSet<Box> _containers = new(ReferenceEqualityComparer.Instance);
     private TransformInputs? _frameTransforms;
@@ -140,7 +141,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
     {
         _scrollState = scrollState;
-        _geometry = new BoxGeometry(scrollState, FrameStyle);
+        _geometry = new BoxGeometry(scrollState, false, FrameStyle);
+        _unshiftedGeometry = new BoxGeometry(scrollState, true, FrameStyle);
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(style);
         _root = root;
@@ -178,7 +180,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
         Func<HeldLayoutInputs>? heldInputs = null)
     {
         _scrollState = scrollState;
-        _geometry = new BoxGeometry(scrollState, FrameStyle);
+        _geometry = new BoxGeometry(scrollState, false, FrameStyle);
+        _unshiftedGeometry = new BoxGeometry(scrollState, true, FrameStyle);
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(relayout);
         _document = document;
@@ -238,7 +241,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // Browsers leave an element that is already in view where it is, and center one that is not.
     private void RevealFocused(Element element)
     {
-        if (!TryGetBoundingClientRect(element, out var rect))
+        if (!TryGetBoundingClientRectWithoutSticky(element, out var rect))
         {
             return;
         }
@@ -617,9 +620,15 @@ internal sealed class BoxLayoutHost : ILayoutHost
     // CSSOM View §7 getBoundingClientRect: the union of the client rects
     // that have an area, or the first one when none has.
     public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)
+        => TryGetBoundingClientRectWith(element, _geometry, out rect);
+
+    public bool TryGetBoundingClientRectWithoutSticky(Element element, out ViewportRect rect)
+        => TryGetBoundingClientRectWith(element, _unshiftedGeometry, out rect);
+
+    private bool TryGetBoundingClientRectWith(Element element, BoxGeometry geometry, out ViewportRect rect)
     {
         _rectScratch.Clear();
-        GetClientRects(element, _rectScratch);
+        GetClientRectsWith(element, geometry, _rectScratch);
         if (_rectScratch.Count == 0)
         {
             rect = default;
@@ -658,31 +667,34 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     public void GetClientRects(Element element, List<ViewportRect> rects)
+        => GetClientRectsWith(element, _geometry, rects);
+
+    private void GetClientRectsWith(Element element, BoxGeometry geometry, List<ViewportRect> rects)
     {
         EnsureFresh("getClientRects");
         if (!BoxByElement.TryGetValue(element, out var box))
         {
-            AppendSvgClientRect(element, rects);
+            AppendSvgClientRect(element, geometry, rects);
             return;
         }
 
-        AppendClientRects(box, rects);
+        AppendClientRects(box, geometry, rects);
         if (SplitBoxes.TryGetValue(element, out var pieces))
         {
             foreach (var piece in pieces)
             {
-                AppendClientRects(piece, rects);
+                AppendClientRects(piece, geometry, rects);
             }
         }
     }
 
     // CSSOM View §7: each fragment's border box after every transform, as
     // the axis-aligned bounds of its quad.
-    private void AppendClientRects(Box box, List<ViewportRect> rects)
+    private void AppendClientRects(Box box, BoxGeometry geometry, List<ViewportRect> rects)
     {
         _fragmentScratch.Clear();
         BoxGeometry.AppendFragments(box, _fragmentScratch);
-        var map = _geometry.ToViewport(box);
+        var map = geometry.ToViewport(box);
         foreach (var fragment in _fragmentScratch)
         {
             rects.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));
@@ -691,11 +703,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     // An element inside an inline svg has no box: its client rect is its
     // bounding box in the svg's content box, through the svg box's map.
-    private void AppendSvgClientRect(Element element, List<ViewportRect> rects)
+    private void AppendSvgClientRect(Element element, BoxGeometry geometry, List<ViewportRect> rects)
     {
         if (TryGetSvgChildBounds(element, out var svgBox, out var local))
         {
-            rects.Add(_geometry.ToViewport(svgBox, local));
+            rects.Add(geometry.ToViewport(svgBox, local));
         }
     }
 
@@ -957,6 +969,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     public bool TryGetBoundsInAncestor(Element element, Element ancestor, out ViewportRect bounds)
+        => TryGetBoundsInAncestorWith(element, ancestor, _geometry, out bounds);
+
+    public bool TryGetBoundsInAncestorWithoutSticky(Element element, Element ancestor, out ViewportRect bounds)
+        => TryGetBoundsInAncestorWith(element, ancestor, _unshiftedGeometry, out bounds);
+
+    private bool TryGetBoundsInAncestorWith(Element element, Element ancestor, BoxGeometry geometry, out ViewportRect bounds)
     {
         EnsureFresh("scrollIntoView");
         bounds = default;
@@ -972,12 +990,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 return false;
             }
 
-            bounds = BoxGeometry.ToViewportRect(_geometry.ToAncestor(svgBox, ancestorBox).MapBounds(local));
+            bounds = BoxGeometry.ToViewportRect(geometry.ToAncestor(svgBox, ancestorBox).MapBounds(local));
             return true;
         }
 
         _rectScratch.Clear();
-        if (!AppendBoundsIn(box, ancestorBox))
+        if (!AppendBoundsIn(box, ancestorBox, geometry))
         {
             return false;
         }
@@ -986,7 +1004,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             foreach (var piece in pieces)
             {
-                AppendBoundsIn(piece, ancestorBox);
+                AppendBoundsIn(piece, ancestorBox, geometry);
             }
         }
 
@@ -1005,7 +1023,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return parent is not null;
     }
 
-    private bool AppendBoundsIn(Box box, Box ancestor)
+    private bool AppendBoundsIn(Box box, Box ancestor, BoxGeometry geometry)
     {
         if (!IsBelow(box, ancestor))
         {
@@ -1014,7 +1032,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         _fragmentScratch.Clear();
         BoxGeometry.AppendFragments(box, _fragmentScratch);
-        var map = _geometry.ToAncestor(box, ancestor);
+        var map = geometry.ToAncestor(box, ancestor);
         foreach (var fragment in _fragmentScratch)
         {
             _rectScratch.Add(BoxGeometry.ToViewportRect(map.MapBounds(fragment)));

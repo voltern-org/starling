@@ -47,7 +47,7 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
 
     public (double Height, int Occupied) Place(Box.Box parent, double naturalHeight, double availableWidth, double? height, bool inlineReversed,
         int first, int end, bool followedBySpanner, List<Box.Box> children, BlockLayout? block,
-        Func<Box.Box, bool>? canSliceSubtree)
+        Func<Box.Box, bool>? canSliceSubtree, bool vertical = false, bool blockReversed = false)
     {
         var pieces = new List<Piece>();
         var precedingBreak = Break.Allowed;
@@ -89,6 +89,12 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
             {
                 var orphans = child.Style?.Get(PropertyId.Orphans) is CssNumber orphanCount ? orphanCount.Value : 2;
                 var widows = child.Style?.Get(PropertyId.Widows) is CssNumber widowCount ? widowCount.Value : 2;
+                if (childIndex > 0 && children[childIndex - 1].IsBlockInInline)
+                {
+                    // A split inline's continuation after a block child starts
+                    // at the remaining line in the block's column.
+                    orphans = 1;
+                }
                 for (var i = 0; i < starts.Count; i++)
                 {
                     var bottom = i + 1 < starts.Count ? frame.Y + starts[i + 1] : frame.Bottom;
@@ -145,6 +151,19 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
         var placed = new List<Piece>(pieces.Count);
         var columns = PlanBreaks(pieces, columnHeight, placed, int.MaxValue) ?? 0;
         pieces = placed;
+        HashSet<Box.Box>? verticalAnonymous = null;
+        if (vertical)
+        {
+            foreach (var piece in pieces)
+            {
+                if (piece.Box is AnonymousBlockBox { ColumnLineStarts: not null } anonymous
+                    && (verticalAnonymous ??= []).Add(anonymous))
+                {
+                    TransformVerticalInlineContent(anonymous, anonymous.Frame.Height, toLogical: true, blockReversed);
+                }
+            }
+        }
+
         var originY = 0d;
         var usedHeight = 0d;
         var firstLine = 0;
@@ -204,6 +223,14 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
 
             box.ColumnRows = null;
             firstLine = i + 1;
+        }
+
+        if (verticalAnonymous is not null)
+        {
+            foreach (var anonymous in verticalAnonymous)
+            {
+                TransformVerticalInlineContent(anonymous, anonymous.Frame.Height, toLogical: false, blockReversed);
+            }
         }
 
         return (Math.Max(usedHeight, naturalHeight - originY), columns);
@@ -441,6 +468,85 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
         }
 
         return true;
+    }
+
+    private static void TransformVerticalInlineContent(Box.Box box, double blockExtent, bool toLogical, bool blockReversed)
+    {
+        foreach (var child in box.Children)
+        {
+            if (child is TextBox text)
+            {
+                TransformFragments(text.Fragments);
+                continue;
+            }
+
+            if (child is InlineBox inline)
+            {
+                if (inline.EmptyAnchor is { } anchor)
+                {
+                    TransformFragments(anchor.Fragments);
+                }
+
+                if (inline.Frame.Width == 0 && inline.Frame.Height == 0)
+                {
+                    TransformVerticalInlineContent(inline, blockExtent, toLogical, blockReversed);
+                }
+                else
+                {
+                    inline.Frame = TransformRect(inline.Frame);
+                }
+
+                continue;
+            }
+
+            if (!BlockLayout.IsOutOfFlow(child.Style) && !BlockLayout.IsFloat(child.Style)
+                && (child.Frame.Width != 0 || child.Frame.Height != 0))
+            {
+                child.Frame = TransformRect(child.Frame);
+            }
+        }
+
+        void TransformFragments(List<TextFragment> fragments)
+        {
+            for (var i = 0; i < fragments.Count; i++)
+            {
+                var fragment = fragments[i];
+                if (toLogical)
+                {
+                    var block = blockReversed ? blockExtent - fragment.X - fragment.Width : fragment.X;
+                    fragments[i] = fragment with
+                    {
+                        X = fragment.Y,
+                        Y = block,
+                        Width = fragment.Height,
+                        Height = fragment.Width,
+                    };
+                }
+                else
+                {
+                    var x = blockReversed ? blockExtent - fragment.Y - fragment.Height : fragment.Y;
+                    fragments[i] = fragment with
+                    {
+                        X = x,
+                        Y = fragment.X,
+                        Width = fragment.Height,
+                        Height = fragment.Width,
+                    };
+                }
+            }
+        }
+
+        Rect TransformRect(Rect rect)
+        {
+            if (toLogical)
+            {
+                var block = blockReversed ? blockExtent - rect.X - rect.Width : rect.X;
+                return new Rect(rect.Y, block, rect.Height, rect.Width);
+            }
+
+            var x = blockReversed ? blockExtent - rect.Y - rect.Height : rect.Y;
+            return new Rect(x, rect.X, rect.Height, rect.Width);
+        }
     }
 
     private static void MoveInlineContent(Box.Box box, List<double> starts, List<Piece> pieces, int firstLine, Rect bounds)

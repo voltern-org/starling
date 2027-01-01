@@ -9,7 +9,7 @@ namespace Starling.Layout.Compositor;
 /// <summary>
 /// The rules that place a box in its parent's coordinate space, shared by
 /// paint, hit testing and script geometry. Paint and hit testing apply them
-/// top-down; <see cref="Map(Box.Box, Box.Box?, TransformInputs, ScrollStateStore?)"/>
+/// top-down; <see cref="Map(Box.Box, Box.Box?, TransformInputs, ScrollStateStore?, bool)"/>
 /// applies them bottom-up. One step from a box to its parent is: the box's
 /// transform about its border box, its frame offset, its sticky shift, the
 /// parent's border and padding, and the parent's scroll offset. An
@@ -112,18 +112,23 @@ public static class BoxCoordinates
     /// at transformed boxes.
     /// </summary>
     public static BoxMap Map(Box.Box box, Box.Box? ancestor, TransformInputs inputs, ScrollStateStore? scroll)
-        => MapWithin(box, ancestor, inputs, scroll, excludeSharedScroll: false);
+        => Map(box, ancestor, inputs, scroll, ignoreSticky: false);
+
+    /// <summary>Maps as <see cref="Map(Box.Box, Box.Box?, TransformInputs, ScrollStateStore?)"/>
+    /// does, leaving out sticky shifts when <paramref name="ignoreSticky"/> is true.</summary>
+    public static BoxMap Map(Box.Box box, Box.Box? ancestor, TransformInputs inputs, ScrollStateStore? scroll, bool ignoreSticky)
+        => MapWithin(box, ancestor, inputs, scroll, excludeSharedScroll: false, ignoreSticky: ignoreSticky);
 
     // Anchors and positioned boxes move together inside the containing
     // block's own scrollport. Only intervening scroll offsets apply there.
     internal static BoxMap MapWithin(Box.Box box, Box.Box? ancestor, TransformInputs inputs, ScrollStateStore? scroll,
-        bool excludeSharedScroll)
+        bool excludeSharedScroll, bool ignoreSticky)
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
         var styleOf = inputs.StyleOf;
         var map = new BoxMapBuilder();
-        var sticky = scroll is { HasStickyEntries: true } ? scroll : null;
+        var sticky = !ignoreSticky && scroll is { HasStickyEntries: true } ? scroll : null;
         var nextInChain = box.ContainingBlockBox;
         var inChain = true;
         var anchoredToViewport = box.FixedToViewport;
@@ -238,7 +243,7 @@ public static class BoxCoordinates
 
 /// <summary>
 /// A map from a box's border-box space to the space
-/// <see cref="BoxCoordinates.Map(Box.Box, Box.Box?, TransformInputs, ScrollStateStore?)"/>
+/// <see cref="BoxCoordinates.Map(Box.Box, Box.Box?, TransformInputs, ScrollStateStore?, bool)"/>
 /// targeted: a translation when no box on the way is transformed, else a plane map.
 /// </summary>
 public readonly struct BoxMap

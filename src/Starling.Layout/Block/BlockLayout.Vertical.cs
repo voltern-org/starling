@@ -275,6 +275,15 @@ internal sealed partial class BlockLayout
             wrappers.Clear();
         }
 
+        foreach (var child in children)
+        {
+            if (child is AnonymousBlockBox anonymous)
+            {
+                anonymous.ColumnLineStarts = [];
+                anonymous.LaidConstraint = null;
+            }
+        }
+
         var blockStart = 0d;
         for (var first = 0; first < children.Count;)
         {
@@ -303,7 +312,7 @@ internal sealed partial class BlockLayout
                 var remaining = blockSize is { } size ? Math.Max(0, size - blockStart) : (double?)null;
                 var followedBySpanner = end < children.Count;
                 var result = tracks.Place(parent, used, inlineSize, remaining, inlineReversed, first, end, followedBySpanner,
-                    children, block: null, canSliceSubtree: CanSliceVerticalSubtree);
+                    children, block: null, canSliceSubtree: CanSliceVerticalSubtree, vertical: true, blockReversed);
                 used = result.Height;
                 usedBlockSize = blockSize ?? used;
                 var length = followedBySpanner ? used : Math.Max(used, remaining ?? 0);

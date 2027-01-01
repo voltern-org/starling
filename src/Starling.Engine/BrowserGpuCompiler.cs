@@ -287,7 +287,20 @@ internal sealed partial class BrowserGpuCompiler(bool transparent, IRenderDevice
                     var rect = Move(fill.Bounds, x, y);
                     if (fill.PixelAlignment == FillRectPixelAlignment.SnapToDevicePixels)
                     {
-                        double Snap(double v) => Math.Round(v * _scale) / _scale;
+                        double Snap(double v)
+                        {
+                            var device = v * _scale;
+                            if (fill.SnapTableCells)
+                            {
+                                device = Math.Round(Math.Floor((device * 4d) + 0.5d) / 4d, MidpointRounding.AwayFromZero);
+                            }
+                            else
+                            {
+                                device = Math.Round(device);
+                            }
+
+                            return device / _scale;
+                        }
                         rect = new Rect(Snap(rect.X), Snap(rect.Y), Snap(rect.Right) - Snap(rect.X), Snap(rect.Bottom) - Snap(rect.Y));
                     }
 

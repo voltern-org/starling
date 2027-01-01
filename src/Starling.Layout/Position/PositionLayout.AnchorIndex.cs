@@ -449,7 +449,7 @@ internal sealed partial class PositionLayout
             {
                 var target = MapTarget(piece, containingBlock);
                 var map = BoxCoordinates.MapWithin(piece, target, TransformInputs.LayoutStyles, scroll,
-                    excludeSharedScroll: containingBlock is not null || !fixedToViewport);
+                    excludeSharedScroll: containingBlock is not null || !fixedToViewport, ignoreSticky: false);
                 var mapped = map.MapBounds(local);
                 if (containingBlock is null)
                 {
