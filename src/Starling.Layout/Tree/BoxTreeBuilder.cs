@@ -499,6 +499,11 @@ internal sealed class BoxTreeBuilder
             AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.Before, cache);
             BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
             AppendPseudoElement(element, elementStyle, parentBox, PseudoElement.After, cache);
+            for (var i = first; i < parentBox.Children.Count; i++)
+            {
+                parentBox.Children[i].ParentThroughContents = parentBox.Element;
+            }
+
             if (elementStyle.Get(PropertyId.AnchorScope) is not CssKeyword { Name: "none" })
             {
                 Position.PositionLayout.RecordContentsScope(parentBox, first, element, elementStyle);

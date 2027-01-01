@@ -22,12 +22,14 @@ internal static partial class PopoverBindings
         var options = Dictionary(realm, IdlMarshal.Argument(args, 0), "showPopover");
         var source = Source(realm, options, "showPopover");
         Run(realm, () => HtmlPopover.ShowPopover(self, source));
+        FlushTopLayerStyle(realm, self);
         return JsValue.Undefined;
     }
 
     private static partial JsValue HTMLElementHidePopover(JsRealm realm, Element self, JsObject wrapper)
     {
         Run(realm, () => HtmlPopover.HidePopover(self));
+        FlushTopLayerStyle(realm, self);
         return JsValue.Undefined;
     }
 
@@ -52,7 +54,31 @@ internal static partial class PopoverBindings
 
         var result = false;
         Run(realm, () => result = HtmlPopover.TogglePopover(self, force, source));
+        FlushTopLayerStyle(realm, self);
         return JsValue.Boolean(result);
+    }
+
+    // CSS Position 4 §3.4 lets an overlay transition hold a popover in the top
+    // layer. Resolve the style and top layer membership before the next script
+    // statement, as its before-change style would otherwise be skipped.
+    internal static void FlushTopLayerStyle(JsRealm realm, Element element)
+    {
+        if (WindowBinding.LayoutHostForRealm(realm) is not { } host)
+        {
+            return;
+        }
+
+        var document = element.OwnerDocument;
+        for (var pass = 0; pass < 3; pass++)
+        {
+            host.FlushStyle();
+            if (document is null || !document.ConsumeTopLayerRenderingChanged())
+            {
+                break;
+            }
+
+            document.InvalidateTopLayerRendering();
+        }
     }
 
     private static partial JsValue GetHTMLElementPopover(JsRealm realm, Element self, JsObject wrapper) =>

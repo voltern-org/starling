@@ -289,13 +289,7 @@ public static class BoxHitTester
 
         // The painter draws this box and its subtree through its transform, so
         // the point is mapped back onto the box's untransformed plane. A
-        // transform that collapses the box to a line or point, or a hidden
-        // back face turned to the viewer, paints no area.
-        if (BoxTransform.IsBackFaceHidden(box, query.Frame))
-        {
-            return null;
-        }
-
+        // transform that collapses the box to a line or point paints no area.
         // A 3D rendering context root contains its descendants as a
         // transformed box does, so only the clips around it apply.
         if (BoxTransform.EstablishesThreeDContext(box, query.Frame))
@@ -351,7 +345,7 @@ public static class BoxHitTester
         for (var i = 0; i < planes.Count; i++)
         {
             var (box, _, _, matrix, clips) = planes[i];
-            if (BoxTransform.IsBackFaceHidden(box, frame) || !matrix.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY)
+            if (!matrix.TryUnprojectPoint(query.X, query.Y, out var localX, out var localY)
                 || !InsideClips(clips, matrix, localX, localY))
             {
                 continue;
@@ -401,10 +395,12 @@ public static class BoxHitTester
         TransformInputs frame, List<(Box Box, double FrameX, double FrameY, TransformMatrix Matrix, IReadOnlyList<ThreeDOverflowClip> Clips)> planes)
     {
         planes.Add((box, frameX, frameY, matrix, clips));
-        if (frame.StyleOf(box) is not { } style || !BoxTransform.UsesPreserveThreeD(style))
+        if (!BoxTransform.UsesPreserveThreeD(box, frame))
         {
             return;
         }
+
+        var style = frame.StyleOf(box)!;
 
         if (ThreeDOverflowClip.Of(box, style, frameX, frameY, matrix) is { } ownClip)
         {
@@ -514,6 +510,11 @@ public static class BoxHitTester
 
     private static PointerHit.Content? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
     {
+        if (query.Frame.StyleOf(box) is { } style && BoxTransform.HidesBackface(style) && BoxTransform.IsBackFaceHidden(box, query.Frame))
+        {
+            return null;
+        }
+
         if (FindOwnContentHit(box, query, frameX, frameY) is not { } hit)
         {
             return null;
@@ -602,13 +603,14 @@ public static class BoxHitTester
             }
         }
 
+        var tolerance = query.Plane is { IsAffineOnPlane: false } ? TransformedHitTolerance : HitTolerance;
         if (style is not null && box.BlockFragments is { } fragments)
         {
             foreach (var fragment in fragments)
             {
                 var bounds = fragment.BorderBox.Translate(frameX, frameY);
-                if (Contains(bounds, query.X, query.Y)
-                    && ClipShape.ContainsRounded(bounds, CornerRadii.FromBlockFragment(style, fragment), query.X, query.Y))
+                if (InOwnBounds(bounds, query.X, query.Y, tolerance, out var ax, out var ay)
+                    && ClipShape.ContainsRounded(bounds, CornerRadii.FromBlockFragment(style, fragment), ax, ay))
                 {
                     return box;
                 }
@@ -618,14 +620,19 @@ public static class BoxHitTester
         }
 
         var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+        if (!InOwnBounds(border, query.X, query.Y, tolerance, out var ownX, out var ownY))
+        {
+            return null;
+        }
+
         if (box.Kind is BoxKind.Inline || style is null)
         {
-            return Contains(border, query.X, query.Y) ? box : null;
+            return box;
         }
 
         // CSS Backgrounds 3 §5.3: the area outside the rounded border edge
         // does not take pointer events for the box.
-        return ClipShape.ContainsRounded(border, CornerRadii.FromStyle(style, border.Width, border.Height), query.X, query.Y) ? box : null;
+        return ClipShape.ContainsRounded(border, CornerRadii.FromStyle(style, border.Width, border.Height), ownX, ownY) ? box : null;
     }
 
     // The boxes the painter clips with their clip path.
@@ -741,6 +748,19 @@ public static class BoxHitTester
 
     private static bool Contains(Rect rect, double x, double y)
         => x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;
+
+    // A transformed point lands within floating-point error of a border's start edge.
+    private const double HitTolerance = 1e-7;
+
+    // Transformed quads hit within one pixel of the start edges, as the rasterizer snaps them.
+    private const double TransformedHitTolerance = 1.5;
+
+    private static bool InOwnBounds(Rect rect, double x, double y, double tolerance, out double clampedX, out double clampedY)
+    {
+        clampedX = Math.Max(x, rect.X);
+        clampedY = Math.Max(y, rect.Y);
+        return x >= rect.X - tolerance && x < rect.Right && y >= rect.Y - tolerance && y < rect.Bottom;
+    }
 
     internal static Rect Intersect(Rect a, Rect b)
     {

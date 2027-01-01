@@ -48,6 +48,8 @@ public sealed class InlineSvgScene
         (PropertyId.ClipPath, "clip-path"),
         (PropertyId.MaskImage, "mask"),
         (PropertyId.Filter, "filter"),
+        (PropertyId.Perspective, "perspective"),
+        (PropertyId.PerspectiveOrigin, "perspective-origin"),
         (PropertyId.StopColor, "stop-color"),
         (PropertyId.StopOpacity, "stop-opacity"),
         (PropertyId.FloodColor, "flood-color"),
@@ -840,6 +842,8 @@ public sealed class InlineSvgScene
         string? Attr(string name) => name == "style" ? null : AttributeOf(element, name);
         SvgNodeAttributes.Read(node, element.LocalName, Attr, entry.Style);
         SvgMarkupTree.Present(node, element.LocalName, Attr, declarations, sheet: null);
+        node.Perspective = entry.Style.Get(PropertyId.Perspective) is CssLength depth
+            ? (TransformContext.ToPx(depth), entry.Style.Get(PropertyId.PerspectiveOrigin)) : null;
         return true;
     }
 
@@ -875,10 +879,18 @@ public sealed class InlineSvgScene
             Append(text, name, ValueText(id, value, style));
         }
 
-        // CSS Transforms 1 §7: the cascade folds the transform attribute in
-        // as a presentation attribute, so the computed value, none included,
-        // replaces it. The origin and reference box apply to either.
+        // CSS Transforms 1 §7 and CSS Transforms 2 §5: the cascade folds the
+        // transform attribute in as a presentation attribute, so the computed
+        // value, none included, replaces it. The individual properties,
+        // origin and reference box apply alongside it.
         var transform = style.Get(PropertyId.Transform);
+        var translate = style.Get(PropertyId.Translate);
+        var rotate = style.Get(PropertyId.Rotate);
+        var scale = style.Get(PropertyId.Scale);
+        var hasTransform = TransformParser.AsList(transform) is not null || element.HasAttribute("transform");
+        var hasIndividual = TransformParser.AsTranslate(translate) is not null
+            || TransformParser.AsRotate(rotate) is not null
+            || TransformParser.AsScale(scale) is not null;
         if (parentStyle is null)
         {
             // The outermost svg's transform moves its CSS box, which carries the drawing.
@@ -887,11 +899,41 @@ public sealed class InlineSvgScene
                 Append(text, "transform", "none");
             }
         }
-        else if (TransformParser.AsList(transform) is not null || element.HasAttribute("transform"))
+        else if (hasTransform || hasIndividual || element.HasAttribute("transform-origin") || element.HasAttribute("transform-box"))
         {
-            Append(text, "transform", ComputedStyle.ToCssText(transform));
-            Append(text, "transform-origin", ComputedStyle.ToCssText(style.Get(PropertyId.TransformOrigin)));
-            Append(text, "transform-box", ComputedStyle.ToCssText(style.Get(PropertyId.TransformBox)));
+            if (hasTransform)
+            {
+                Append(text, "transform", ComputedStyle.ToCssText(transform));
+            }
+
+            if (TransformParser.AsTranslate(translate) is not null)
+            {
+                Append(text, "translate", ComputedStyle.ToCssText(translate));
+            }
+
+            if (TransformParser.AsRotate(rotate) is not null)
+            {
+                Append(text, "rotate", ComputedStyle.ToCssText(rotate));
+            }
+
+            if (TransformParser.AsScale(scale) is not null)
+            {
+                Append(text, "scale", ComputedStyle.ToCssText(scale));
+            }
+
+            // The UA rule gives SVG descendants transform-origin 0 0. The
+            // presentation attribute must still win over that default.
+            var origin = style.Get(PropertyId.TransformOrigin);
+            if (!element.HasAttribute("transform-origin") || !IsZeroOrigin(origin))
+            {
+                Append(text, "transform-origin", ComputedStyle.ToCssText(origin));
+            }
+
+            var box = style.Get(PropertyId.TransformBox);
+            if (!element.HasAttribute("transform-box") || !IsKeyword(box, "view-box"))
+            {
+                Append(text, "transform-box", ComputedStyle.ToCssText(box));
+            }
         }
 
         return text.Length == 0 ? null : text.ToString();
@@ -916,6 +958,12 @@ public sealed class InlineSvgScene
 
     private static bool IsKeyword(CssValue value, string name)
         => value is CssKeyword { Name: var keyword } && keyword.Equals(name, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsZeroOrigin(CssValue value)
+    {
+        var (x, y, _) = TransformOrigin.Resolve(value, 1, 1);
+        return x == 0 && y == 0;
+    }
 
     private sealed class Entry(SvgNode node, ComputedStyle style)
     {

@@ -21,9 +21,7 @@ public static class TransformInterpolation
     /// </summary>
     public static CssValue? InterpolateTransform(CssValue from, CssValue to, double progress)
     {
-        var a = ListOrEmpty(from, out var aValid);
-        var b = ListOrEmpty(to, out var bValid);
-        if (!aValid || !bValid)
+        if (!TryListEntries(from, out var a) || !TryListEntries(to, out var b))
         {
             return null;
         }
@@ -41,7 +39,7 @@ public static class TransformInterpolation
             var fb = i < b.Count ? b[i] : IdentityOf(a[i]);
             if (TryInterpolateFunction(fa, fb, progress, out var blended))
             {
-                result.Add(blended);
+                result.Add(blended.Function);
                 continue;
             }
 
@@ -78,29 +76,40 @@ public static class TransformInterpolation
     /// </summary>
     public static CssValue? AccumulateTransform(CssValue underlying, CssValue value)
     {
-        var a = ListOrEmpty(underlying, out var aValid);
-        var b = ListOrEmpty(value, out var bValid);
-        if (!aValid || !bValid)
+        if (!TryListEntries(underlying, out var a) || !TryListEntries(value, out var b))
         {
             return null;
         }
 
-        if (a.Count == b.Count && a.Count > 0)
+        if (a.Count == 0 && b.Count == 0)
         {
-            var sum = new TransformFunction[a.Count];
-            var matched = true;
-            for (var i = 0; i < a.Count && matched; i++)
-            {
-                matched = TryAccumulateFunction(a[i], b[i], out sum[i]!);
-            }
-
-            if (matched)
-            {
-                return new TransformList(sum);
-            }
+            return None;
         }
 
-        return AddTransform(underlying, value);
+        var count = Math.Max(a.Count, b.Count);
+        var result = new List<TransformFunction>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var fa = i < a.Count ? a[i] : IdentityOf(b[i]);
+            var fb = i < b.Count ? b[i] : IdentityOf(a[i]);
+            if (TryAccumulateFunction(fa, fb, out var sum))
+            {
+                result.Add(sum.Function);
+                continue;
+            }
+
+            var restA = Remainder(a, b, i);
+            var restB = Remainder(b, a, i);
+            if (MatrixAccumulate(restA, restB) is not { } matrix)
+            {
+                return null;
+            }
+
+            result.Add(matrix.Function);
+            break;
+        }
+
+        return new TransformList(result);
     }
 
     /// <summary>Interpolates <c>translate</c>; <c>none</c> acts as <c>0px 0px 0px</c>.</summary>
@@ -245,12 +254,98 @@ public static class TransformInterpolation
         return [];
     }
 
-    private static List<TransformFunction> Remainder(IReadOnlyList<TransformFunction> list, IReadOnlyList<TransformFunction> other, int start)
+    private readonly record struct Entry(TransformFunction Function, TransformFunctionSyntax Syntax);
+
+    private static bool TryListEntries(CssValue value, out List<Entry> entries)
     {
-        var rest = new List<TransformFunction>(Math.Max(list.Count, other.Count) - start);
-        for (var i = start; i < Math.Max(list.Count, other.Count); i++)
+        entries = [];
+        if (TransformParser.IsNone(value))
         {
-            rest.Add(i < list.Count ? list[i] : IdentityOf(other[i]));
+            return true;
+        }
+
+        if (value is TransformList typed)
+        {
+            foreach (var function in typed.Functions)
+            {
+                entries.Add(new Entry(function, function.Syntax));
+            }
+
+            return true;
+        }
+
+        if (TransformParser.AsList(value) is not { } list)
+        {
+            return false;
+        }
+
+        var functions = list.Functions;
+        entries.EnsureCapacity(functions.Count);
+        if (value is CssValueList raw && raw.Values.Count == functions.Count)
+        {
+            for (var i = 0; i < functions.Count; i++)
+            {
+                entries.Add(new Entry(functions[i], SyntaxOf(raw.Values[i], functions[i])));
+            }
+
+            return true;
+        }
+
+        if (value is CssFunctionValue single && functions.Count == 1)
+        {
+            entries.Add(new Entry(functions[0], SyntaxOf(single, functions[0])));
+            return true;
+        }
+
+        foreach (var function in functions)
+        {
+            entries.Add(new Entry(function, function.Syntax));
+        }
+
+        return true;
+    }
+
+    private static TransformFunctionSyntax SyntaxOf(CssValue raw, TransformFunction fallback)
+    {
+        if (raw is not CssFunctionValue function)
+        {
+            return fallback.Syntax;
+        }
+
+        return function.Name.ToLowerInvariant() switch
+        {
+            "translate" => TransformFunctionSyntax.Translate,
+            "translatex" => TransformFunctionSyntax.TranslateX,
+            "translatey" => TransformFunctionSyntax.TranslateY,
+            "translatez" => TransformFunctionSyntax.TranslateZ,
+            "translate3d" => TransformFunctionSyntax.Translate3D,
+            "scale" => TransformFunctionSyntax.Scale,
+            "scalex" => TransformFunctionSyntax.ScaleX,
+            "scaley" => TransformFunctionSyntax.ScaleY,
+            "scalez" => TransformFunctionSyntax.ScaleZ,
+            "scale3d" => TransformFunctionSyntax.Scale3D,
+            "rotate" => TransformFunctionSyntax.Rotate,
+            "rotatex" => TransformFunctionSyntax.RotateX,
+            "rotatey" => TransformFunctionSyntax.RotateY,
+            "rotatez" => TransformFunctionSyntax.RotateZ,
+            "rotate3d" => TransformFunctionSyntax.Rotate3D,
+            "skew" => TransformFunctionSyntax.Skew,
+            "skewx" => TransformFunctionSyntax.SkewX,
+            "skewy" => TransformFunctionSyntax.SkewY,
+            "perspective" => TransformFunctionSyntax.Perspective,
+            "matrix" => TransformFunctionSyntax.Matrix,
+            "matrix3d" => TransformFunctionSyntax.Matrix3D,
+            _ => fallback.Syntax,
+        };
+    }
+
+    private static List<TransformFunction> Remainder(IReadOnlyList<Entry> list, IReadOnlyList<Entry> other, int start)
+    {
+        var count = Math.Max(list.Count, other.Count);
+        var rest = new List<TransformFunction>(count - start);
+        for (var i = start; i < count; i++)
+        {
+            rest.Add(i < list.Count ? list[i].Function : IdentityOf(other[i]).Function);
         }
 
         return rest;
@@ -275,74 +370,219 @@ public static class TransformInterpolation
         return AsFunction(blended);
     }
 
+    private static Entry? MatrixAccumulate(IReadOnlyList<TransformFunction> a, IReadOnlyList<TransformFunction> b)
+    {
+        var from = new TransformList(a);
+        var to = new TransformList(b);
+        if (from.NeedsContext || to.NeedsContext)
+        {
+            return null;
+        }
+
+        var ma = from.ToMatrix(TransformContext.Empty);
+        var mb = to.ToMatrix(TransformContext.Empty);
+        if (!MatrixDecomposition.TryAccumulate(ma, mb, out var blended))
+        {
+            return null;
+        }
+
+        return FromMatrix(blended);
+    }
+
     private static TransformFunction AsFunction(in TransformMatrix m)
         => m.Is2D
             ? new TransformFunction.Matrix(new Matrix2D(m.M11, m.M12, m.M21, m.M22, m.M41, m.M42))
             : new TransformFunction.Matrix3D(m);
 
-    /// <summary>The identity function with the primitive of <paramref name="function"/>.</summary>
-    private static TransformFunction IdentityOf(TransformFunction function) => function switch
-    {
-        TransformFunction.Translate => new TransformFunction.Translate(LengthPercentage.Zero, LengthPercentage.Zero),
-        TransformFunction.Translate3D => new TransformFunction.Translate3D(LengthPercentage.Zero, LengthPercentage.Zero, CssLength.Zero),
-        TransformFunction.Scale => new TransformFunction.Scale(1, 1),
-        TransformFunction.Scale3D => new TransformFunction.Scale3D(1, 1, 1),
-        TransformFunction.Rotate => new TransformFunction.Rotate(Degrees(0)),
-        TransformFunction.Rotate3D r => r with { Angle = Degrees(0) },
-        TransformFunction.Skew => new TransformFunction.Skew(Degrees(0), Degrees(0)),
-        TransformFunction.SkewX => new TransformFunction.SkewX(Degrees(0)),
-        TransformFunction.SkewY => new TransformFunction.SkewY(Degrees(0)),
-        TransformFunction.Perspective => new TransformFunction.Perspective(null),
-        TransformFunction.Matrix => new TransformFunction.Matrix(Matrix2D.Identity),
-        _ => new TransformFunction.Matrix3D(TransformMatrix.Identity),
-    };
+    private static Entry FromMatrix(in TransformMatrix m)
+        => m.Is2D
+            ? Make(new TransformFunction.Matrix(new Matrix2D(m.M11, m.M12, m.M21, m.M22, m.M41, m.M42)), TransformFunctionSyntax.Matrix)
+            : Make(new TransformFunction.Matrix3D(m), TransformFunctionSyntax.Matrix3D);
 
-    private static bool TryInterpolateFunction(TransformFunction a, TransformFunction b, double p, out TransformFunction result)
+    private static Entry Make(TransformFunction function, TransformFunctionSyntax syntax)
+        => new(function with { Syntax = syntax }, syntax);
+
+    /// <summary>The identity function with the primitive of <paramref name="entry"/>.</summary>
+    private static Entry IdentityOf(Entry entry)
     {
-        switch (a, b)
+        switch (entry.Function)
+        {
+            case TransformFunction.Translate:
+                {
+                    var syntax = entry.Syntax is TransformFunctionSyntax.TranslateX or TransformFunctionSyntax.TranslateY
+                        ? entry.Syntax
+                        : TransformFunctionSyntax.Translate;
+
+                    return Make(new TransformFunction.Translate(LengthPercentage.Zero, LengthPercentage.Zero), syntax);
+                }
+
+            case TransformFunction.Translate3D:
+                {
+                    var syntax = entry.Syntax is TransformFunctionSyntax.TranslateZ or TransformFunctionSyntax.Translate3D
+                        ? entry.Syntax
+                        : TransformFunctionSyntax.Translate3D;
+                    return Make(new TransformFunction.Translate3D(LengthPercentage.Zero, LengthPercentage.Zero, CssLength.Zero), syntax);
+                }
+
+            case TransformFunction.Scale:
+                {
+                    var syntax = entry.Syntax is TransformFunctionSyntax.ScaleX or TransformFunctionSyntax.ScaleY
+                        ? entry.Syntax
+                        : TransformFunctionSyntax.Scale;
+                    return Make(new TransformFunction.Scale(1, 1), syntax);
+                }
+
+            case TransformFunction.Scale3D:
+                {
+                    var syntax = entry.Syntax is TransformFunctionSyntax.ScaleZ or TransformFunctionSyntax.Scale3D
+                        ? entry.Syntax
+                        : TransformFunctionSyntax.Scale3D;
+                    return Make(new TransformFunction.Scale3D(1, 1, 1), syntax);
+                }
+
+            case TransformFunction.Rotate:
+                return Make(new TransformFunction.Rotate(Degrees(0)), TransformFunctionSyntax.Rotate);
+
+            case TransformFunction.Rotate3D rotate:
+                {
+                    var syntax = entry.Syntax is TransformFunctionSyntax.RotateX or TransformFunctionSyntax.RotateY
+                        or TransformFunctionSyntax.RotateZ or TransformFunctionSyntax.Rotate3D
+                        ? entry.Syntax
+                        : TransformFunctionSyntax.Rotate3D;
+                    return Make(rotate with { Angle = Degrees(0) }, syntax);
+                }
+
+            case TransformFunction.Skew:
+                return Make(new TransformFunction.Skew(Degrees(0), Degrees(0)), TransformFunctionSyntax.Skew);
+
+            case TransformFunction.SkewX:
+                return Make(new TransformFunction.SkewX(Degrees(0)), TransformFunctionSyntax.SkewX);
+
+            case TransformFunction.SkewY:
+                return Make(new TransformFunction.SkewY(Degrees(0)), TransformFunctionSyntax.SkewY);
+
+            case TransformFunction.Perspective:
+                return Make(new TransformFunction.Perspective(null), TransformFunctionSyntax.Perspective);
+
+            case TransformFunction.Matrix:
+                return Make(new TransformFunction.Matrix(Matrix2D.Identity), TransformFunctionSyntax.Matrix);
+
+            default:
+                return Make(new TransformFunction.Matrix3D(TransformMatrix.Identity), TransformFunctionSyntax.Matrix3D);
+        }
+    }
+
+    private static TransformFunctionSyntax CommonTranslateSyntax(TransformFunctionSyntax a, TransformFunctionSyntax b, bool threeD)
+    {
+        if (a == b)
+        {
+            if (!threeD && (a is TransformFunctionSyntax.Translate or TransformFunctionSyntax.TranslateX or TransformFunctionSyntax.TranslateY))
+            {
+                return a;
+            }
+
+            if (threeD && (a is TransformFunctionSyntax.TranslateZ or TransformFunctionSyntax.Translate3D))
+            {
+                return a;
+            }
+        }
+
+        return threeD ? TransformFunctionSyntax.Translate3D : TransformFunctionSyntax.Translate;
+    }
+
+    private static TransformFunctionSyntax CommonScaleSyntax(TransformFunctionSyntax a, TransformFunctionSyntax b, bool threeD)
+    {
+        if (a == b)
+        {
+            if (!threeD && (a is TransformFunctionSyntax.Scale or TransformFunctionSyntax.ScaleX or TransformFunctionSyntax.ScaleY))
+            {
+                return a;
+            }
+
+            if (threeD && (a is TransformFunctionSyntax.ScaleZ or TransformFunctionSyntax.Scale3D))
+            {
+                return a;
+            }
+        }
+
+        return threeD ? TransformFunctionSyntax.Scale3D : TransformFunctionSyntax.Scale;
+    }
+
+    private static TransformFunctionSyntax CommonRotateSyntax(TransformFunctionSyntax a, TransformFunctionSyntax b)
+    {
+        if (a == b && (a is TransformFunctionSyntax.RotateX or TransformFunctionSyntax.RotateY
+            or TransformFunctionSyntax.RotateZ or TransformFunctionSyntax.Rotate3D))
+        {
+            return a;
+        }
+
+        return TransformFunctionSyntax.Rotate3D;
+    }
+
+    private static bool TryInterpolateFunction(Entry a, Entry b, double p, out Entry result)
+    {
+        var fa = a.Function;
+        var fb = b.Function;
+        switch (fa, fb)
         {
             case (TransformFunction.Translate x, TransformFunction.Translate y):
-                result = new TransformFunction.Translate(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p));
-                return true;
+                {
+                    var syntax = CommonTranslateSyntax(a.Syntax, b.Syntax, threeD: false);
+                    result = Make(new TransformFunction.Translate(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p)), syntax);
+                    return true;
+                }
+
             case (TransformFunction.Translate or TransformFunction.Translate3D, TransformFunction.Translate or TransformFunction.Translate3D):
                 {
-                    var (ax, ay, az) = Translate3D(a);
-                    var (bx, by, bz) = Translate3D(b);
-                    result = new TransformFunction.Translate3D(Lerp(ax, bx, p), Lerp(ay, by, p), Lerp(az, bz, p));
+                    var (ax, ay, az) = Translate3D(fa);
+                    var (bx, by, bz) = Translate3D(fb);
+                    var syntax = CommonTranslateSyntax(a.Syntax, b.Syntax, threeD: true);
+                    result = Make(new TransformFunction.Translate3D(Lerp(ax, bx, p), Lerp(ay, by, p), Lerp(az, bz, p)), syntax);
                     return true;
                 }
 
             case (TransformFunction.Scale x, TransformFunction.Scale y):
-                result = new TransformFunction.Scale(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p));
-                return true;
+                {
+                    var syntax = CommonScaleSyntax(a.Syntax, b.Syntax, threeD: false);
+                    result = Make(new TransformFunction.Scale(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p)), syntax);
+                    return true;
+                }
+
             case (TransformFunction.Scale or TransformFunction.Scale3D, TransformFunction.Scale or TransformFunction.Scale3D):
                 {
-                    var sa = Scale3D(a);
-                    var sb = Scale3D(b);
-                    result = new TransformFunction.Scale3D(Lerp(sa.X, sb.X, p), Lerp(sa.Y, sb.Y, p), Lerp(sa.Z, sb.Z, p));
+                    var sa = Scale3D(fa);
+                    var sb = Scale3D(fb);
+                    var syntax = CommonScaleSyntax(a.Syntax, b.Syntax, threeD: true);
+                    result = Make(new TransformFunction.Scale3D(Lerp(sa.X, sb.X, p), Lerp(sa.Y, sb.Y, p), Lerp(sa.Z, sb.Z, p)), syntax);
                     return true;
                 }
 
             case (TransformFunction.Rotate x, TransformFunction.Rotate y):
-                result = new TransformFunction.Rotate(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p)));
+                result = Make(
+                    new TransformFunction.Rotate(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p))),
+                    TransformFunctionSyntax.Rotate);
                 return true;
+
             case (TransformFunction.Rotate or TransformFunction.Rotate3D, TransformFunction.Rotate or TransformFunction.Rotate3D):
                 {
-                    var ra = Rotate3D(a);
-                    var rb = Rotate3D(b);
+                    var ra = Rotate3D(fa);
+                    var rb = Rotate3D(fb);
                     var va = new RotateValue(ra.X, ra.Y, ra.Z, ra.Angle);
                     var vb = new RotateValue(rb.X, rb.Y, rb.Z, rb.Angle);
                     if (SameAxis(va, vb) || ra.Angle.Value == 0 || rb.Angle.Value == 0)
                     {
                         var axis = ra.Angle.Value == 0 && !SameAxis(va, vb) ? rb : ra;
-                        result = axis with { Angle = Degrees(Lerp(ra.Angle.InDegrees, rb.Angle.InDegrees, p)) };
+                        var syntax = CommonRotateSyntax(a.Syntax, b.Syntax);
+                        result = Make(
+                            new TransformFunction.Rotate3D(axis.X, axis.Y, axis.Z, Degrees(Lerp(ra.Angle.InDegrees, rb.Angle.InDegrees, p))),
+                            syntax);
                         return true;
                     }
 
                     // Rotations about different axes interpolate as matrices.
                     if (MatrixDecomposition.TryInterpolate(ra.ToMatrix(TransformContext.Empty), rb.ToMatrix(TransformContext.Empty), p, out var blended))
                     {
-                        result = AsFunction(blended);
+                        result = FromMatrix(blended);
                         return true;
                     }
 
@@ -350,71 +590,147 @@ public static class TransformInterpolation
                 }
 
             case (TransformFunction.SkewX x, TransformFunction.SkewX y):
-                result = new TransformFunction.SkewX(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p)));
+                result = Make(
+                    new TransformFunction.SkewX(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p))),
+                    TransformFunctionSyntax.SkewX);
                 return true;
+
             case (TransformFunction.SkewY x, TransformFunction.SkewY y):
-                result = new TransformFunction.SkewY(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p)));
+                result = Make(
+                    new TransformFunction.SkewY(Degrees(Lerp(x.Angle.InDegrees, y.Angle.InDegrees, p))),
+                    TransformFunctionSyntax.SkewY);
                 return true;
-            case (TransformFunction.Skew or TransformFunction.SkewX or TransformFunction.SkewY, TransformFunction.Skew or TransformFunction.SkewX or TransformFunction.SkewY):
+
+            case (TransformFunction.Skew x, TransformFunction.Skew y):
+                result = Make(
+                    new TransformFunction.Skew(Degrees(Lerp(x.X.InDegrees, y.X.InDegrees, p)), Degrees(Lerp(x.Y.InDegrees, y.Y.InDegrees, p))),
+                    TransformFunctionSyntax.Skew);
+                return true;
+
+            case (TransformFunction.Perspective x, TransformFunction.Perspective y):
+                result = InterpolatePerspectiveEntry(x, y, p);
+                return true;
+
+            case (TransformFunction.Matrix x, TransformFunction.Matrix y):
+                if (MatrixDecomposition.TryInterpolate(TransformMatrix.FromAffine(x.Value), TransformMatrix.FromAffine(y.Value), p, out var m))
                 {
-                    var (kax, kay) = SkewAngles(a);
-                    var (kbx, kby) = SkewAngles(b);
-                    result = new TransformFunction.Skew(Degrees(Lerp(kax, kbx, p)), Degrees(Lerp(kay, kby, p)));
+                    result = FromMatrix(m);
                     return true;
                 }
 
-            case (TransformFunction.Perspective or TransformFunction.Matrix or TransformFunction.Matrix3D,
-                  TransformFunction.Perspective or TransformFunction.Matrix or TransformFunction.Matrix3D)
-                when a.GetType() == b.GetType() || (a is not TransformFunction.Perspective && b is not TransformFunction.Perspective):
-                if (MatrixDecomposition.TryInterpolate(a.ToMatrix(TransformContext.Empty), b.ToMatrix(TransformContext.Empty), p, out var m))
+                break;
+
+            case (TransformFunction.Matrix3D x, TransformFunction.Matrix3D y):
+                if (MatrixDecomposition.TryInterpolate(x.Value, y.Value, p, out var m3))
                 {
-                    result = AsFunction(m);
+                    result = FromMatrix(m3);
                     return true;
                 }
 
                 break;
         }
 
-        result = null!;
+        result = default;
         return false;
     }
 
-    private static bool TryAccumulateFunction(TransformFunction a, TransformFunction b, out TransformFunction result)
+    private static Entry InterpolatePerspectiveEntry(TransformFunction.Perspective from, TransformFunction.Perspective to, double p)
     {
-        switch (a, b)
+        static double Reciprocal(CssLength? depth)
+            => depth is { } length ? -1 / Math.Max(TransformContext.ToPx(length), 1) : 0;
+
+        var reciprocal = Lerp(Reciprocal(from.Depth), Reciprocal(to.Depth), p);
+        if (reciprocal >= 0)
+        {
+            return Make(new TransformFunction.Perspective(null), TransformFunctionSyntax.Perspective);
+        }
+
+        reciprocal = Math.Max(reciprocal, -1);
+        var depth = new CssLength(-1 / reciprocal, CssLengthUnit.Px);
+        return Make(new TransformFunction.Perspective(depth), TransformFunctionSyntax.Perspective);
+    }
+
+    private static bool TryAccumulateFunction(Entry a, Entry b, out Entry result)
+    {
+        var fa = a.Function;
+        var fb = b.Function;
+        switch (fa, fb)
         {
             case (TransformFunction.Translate x, TransformFunction.Translate y):
-                result = new TransformFunction.Translate(Sum(x.X, y.X), Sum(x.Y, y.Y));
-                return true;
-            case (TransformFunction.Translate3D x, TransformFunction.Translate3D y):
-                result = new TransformFunction.Translate3D(Sum(x.X, y.X), Sum(x.Y, y.Y), new CssLength(Px(x.Z) + Px(y.Z), CssLengthUnit.Px));
-                return true;
+                {
+                    var syntax = CommonTranslateSyntax(a.Syntax, b.Syntax, threeD: false);
+                    result = Make(new TransformFunction.Translate(Sum(x.X, y.X), Sum(x.Y, y.Y)), syntax);
+                    return true;
+                }
+
+            case (TransformFunction.Translate or TransformFunction.Translate3D, TransformFunction.Translate or TransformFunction.Translate3D):
+                {
+                    var (ax, ay, az) = Translate3D(fa);
+                    var (bx, by, bz) = Translate3D(fb);
+                    var syntax = CommonTranslateSyntax(a.Syntax, b.Syntax, threeD: true);
+                    result = Make(new TransformFunction.Translate3D(Sum(ax, bx), Sum(ay, by), Sum(az, bz)), syntax);
+                    return true;
+                }
+
             case (TransformFunction.Scale x, TransformFunction.Scale y):
-                result = new TransformFunction.Scale(x.X + y.X - 1, x.Y + y.Y - 1);
-                return true;
-            case (TransformFunction.Scale3D x, TransformFunction.Scale3D y):
-                result = new TransformFunction.Scale3D(x.X + y.X - 1, x.Y + y.Y - 1, x.Z + y.Z - 1);
-                return true;
+                {
+                    var syntax = CommonScaleSyntax(a.Syntax, b.Syntax, threeD: false);
+                    result = Make(new TransformFunction.Scale(x.X + y.X - 1, x.Y + y.Y - 1), syntax);
+                    return true;
+                }
+
+            case (TransformFunction.Scale or TransformFunction.Scale3D, TransformFunction.Scale or TransformFunction.Scale3D):
+                {
+                    var sa = Scale3D(fa);
+                    var sb = Scale3D(fb);
+                    var syntax = CommonScaleSyntax(a.Syntax, b.Syntax, threeD: true);
+                    result = Make(new TransformFunction.Scale3D(sa.X + sb.X - 1, sa.Y + sb.Y - 1, sa.Z + sb.Z - 1), syntax);
+                    return true;
+                }
+
             case (TransformFunction.Rotate x, TransformFunction.Rotate y):
-                result = new TransformFunction.Rotate(Degrees(x.Angle.InDegrees + y.Angle.InDegrees));
+                result = Make(
+                    new TransformFunction.Rotate(Degrees(x.Angle.InDegrees + y.Angle.InDegrees)),
+                    TransformFunctionSyntax.Rotate);
                 return true;
-            case (TransformFunction.Rotate3D x, TransformFunction.Rotate3D y)
-                when SameAxis(new RotateValue(x.X, x.Y, x.Z, x.Angle), new RotateValue(y.X, y.Y, y.Z, y.Angle)):
-                result = x with { Angle = Degrees(x.Angle.InDegrees + y.Angle.InDegrees) };
-                return true;
+
+            case (TransformFunction.Rotate or TransformFunction.Rotate3D, TransformFunction.Rotate or TransformFunction.Rotate3D):
+                {
+                    var ra = Rotate3D(fa);
+                    var rb = Rotate3D(fb);
+                    if (!SameAxis(new RotateValue(ra.X, ra.Y, ra.Z, ra.Angle), new RotateValue(rb.X, rb.Y, rb.Z, rb.Angle)))
+                    {
+                        break;
+                    }
+
+                    var syntax = CommonRotateSyntax(a.Syntax, b.Syntax);
+                    result = Make(
+                        new TransformFunction.Rotate3D(ra.X, ra.Y, ra.Z, Degrees(ra.Angle.InDegrees + rb.Angle.InDegrees)),
+                        syntax);
+                    return true;
+                }
+
             case (TransformFunction.Skew x, TransformFunction.Skew y):
-                result = new TransformFunction.Skew(Degrees(x.X.InDegrees + y.X.InDegrees), Degrees(x.Y.InDegrees + y.Y.InDegrees));
+                result = Make(
+                    new TransformFunction.Skew(Degrees(x.X.InDegrees + y.X.InDegrees), Degrees(x.Y.InDegrees + y.Y.InDegrees)),
+                    TransformFunctionSyntax.Skew);
                 return true;
+
             case (TransformFunction.SkewX x, TransformFunction.SkewX y):
-                result = new TransformFunction.SkewX(Degrees(x.Angle.InDegrees + y.Angle.InDegrees));
+                result = Make(
+                    new TransformFunction.SkewX(Degrees(x.Angle.InDegrees + y.Angle.InDegrees)),
+                    TransformFunctionSyntax.SkewX);
                 return true;
+
             case (TransformFunction.SkewY x, TransformFunction.SkewY y):
-                result = new TransformFunction.SkewY(Degrees(x.Angle.InDegrees + y.Angle.InDegrees));
+                result = Make(
+                    new TransformFunction.SkewY(Degrees(x.Angle.InDegrees + y.Angle.InDegrees)),
+                    TransformFunctionSyntax.SkewY);
                 return true;
-            default:
-                result = null!;
-                return false;
         }
+
+        result = default;
+        return false;
     }
 
     private static (LengthPercentage X, LengthPercentage Y, CssLength Z) Translate3D(TransformFunction f) => f switch
@@ -435,14 +751,6 @@ public static class TransformInterpolation
     {
         TransformFunction.Rotate r => new TransformFunction.Rotate3D(0, 0, 1, r.Angle),
         TransformFunction.Rotate3D r => r,
-        _ => throw new ArgumentOutOfRangeException(nameof(f)),
-    };
-
-    private static (double X, double Y) SkewAngles(TransformFunction f) => f switch
-    {
-        TransformFunction.Skew k => (k.X.InDegrees, k.Y.InDegrees),
-        TransformFunction.SkewX k => (k.Angle.InDegrees, 0),
-        TransformFunction.SkewY k => (0, k.Angle.InDegrees),
         _ => throw new ArgumentOutOfRangeException(nameof(f)),
     };
 
@@ -535,6 +843,16 @@ public static class TransformInterpolation
     /// </summary>
     private static LengthPercentage Lerp(LengthPercentage a, LengthPercentage b, double p)
     {
+        if (IsZeroValue(a))
+        {
+            return Scale(b, p);
+        }
+
+        if (IsZeroValue(b))
+        {
+            return Scale(a, 1 - p);
+        }
+
         switch (a, b)
         {
             case (LengthPercentage.Fixed x, LengthPercentage.Fixed y):
@@ -547,8 +865,35 @@ public static class TransformInterpolation
         }
     }
 
+    private static bool IsZeroValue(LengthPercentage value) => value switch
+    {
+        LengthPercentage.Fixed fixedValue => fixedValue.Length.Value == 0,
+        LengthPercentage.Percent percent => percent.Value == 0,
+        _ => false,
+    };
+
+    private static LengthPercentage Scale(LengthPercentage value, double factor) => value switch
+    {
+        LengthPercentage.Fixed fixedValue => new LengthPercentage.Fixed(new CssLength(fixedValue.Length.Value * factor, fixedValue.Length.Unit)),
+        LengthPercentage.Percent percent => new LengthPercentage.Percent(percent.Value * factor),
+        LengthPercentage.Mixed mixed => new LengthPercentage.Mixed(new CssCalc(factor == 1
+            ? mixed.Calc.Expression
+            : new CalcBinary(CalcOperator.Multiply, mixed.Calc.Expression, new CalcNumber(factor), NumericType.LengthPercentage))),
+        _ => throw new ArgumentOutOfRangeException(nameof(value)),
+    };
+
     private static LengthPercentage Sum(LengthPercentage a, LengthPercentage b)
     {
+        if (IsZeroValue(a))
+        {
+            return b;
+        }
+
+        if (IsZeroValue(b))
+        {
+            return a;
+        }
+
         switch (a, b)
         {
             case (LengthPercentage.Fixed x, LengthPercentage.Fixed y) when x.Length.Unit == y.Length.Unit:
@@ -560,6 +905,11 @@ public static class TransformInterpolation
                     CalcOperator.Add, Weighted(a, 1), Weighted(b, 1), NumericType.LengthPercentage)));
         }
     }
+
+    private static CssLength Sum(CssLength a, CssLength b)
+        => a.Unit == b.Unit
+            ? new CssLength(a.Value + b.Value, a.Unit)
+            : new CssLength(Px(a) + Px(b), CssLengthUnit.Px);
 
     private static CalcNode Weighted(LengthPercentage value, double weight)
     {

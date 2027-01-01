@@ -468,7 +468,8 @@ public sealed partial class StarlingEngine
                 Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                     => _layout.BuildStyleEngine(
                         doc, options.FontSize, stylesheets.Resolve, options.MediaFor(viewport), webFonts);
-                jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState, images.Frames);
+                jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState, images.Frames,
+                    () => LoadLayoutInputs(doc, images, webFonts));
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
@@ -1145,7 +1146,8 @@ public sealed partial class StarlingEngine
                     // DOM. Used by the interactive shell. ----
                     if (onFirstPaint is not null && hasScripts && !treeScript)
                     {
-                        var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
+                        var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames,
+                            () => LoadLayoutInputs(doc, images, webFonts));
                         var session = BeginParserScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client), images.Live ?? AttachImages(images, stylesheets, doc, options, honorLazy: true), loopClock, options.WorkQueued, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
@@ -1335,7 +1337,8 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null)
                     {
                         DisposeScripts();
-                        var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
+                        var layoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames,
+                            () => LoadLayoutInputs(doc, images, webFonts));
                         var liveImages = images.Live ?? AttachImages(images, stylesheets, doc, options, honorLazy: true);
                         LaidOutPage? shown = null;
                         ScriptSession? lateSession = null;
@@ -1446,7 +1449,8 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames);
+                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState, images.Frames,
+                            () => LoadLayoutInputs(doc, images, webFonts));
                         var canvasHost = EngineCanvasHost.Create(_layout.Services, images, webFonts, doc, client) with { PixelsEndWithRealm = false };
                         canvasPixels = canvasHost.Pixels;
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, canvasHost, AttachImages(images, stylesheets, doc, options, honorLazy: false), fetched.Input, ct).ConfigureAwait(false);
@@ -1574,6 +1578,13 @@ public sealed partial class StarlingEngine
         var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
         var root = _layout.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts, nowMs);
         return ReferenceEquals(root, page.Root) && version == session.Version ? page : page.Relayout(root, page.Style, viewport);
+    }
+
+    private static HeldLayoutInputs LoadLayoutInputs(Document document, ImageFetcher images, FontFaceRegistry webFonts)
+    {
+        // Resource loads can change intrinsic sizes without a DOM mutation.
+        var (version, time) = Css.Animations.AnimationTimeline.For(document).Animations.ScriptLayoutInputs;
+        return new HeldLayoutInputs(version, time, images.Version, webFonts.Version);
     }
 
     /// <summary>Points script reads of <paramref name="page"/> at its own style engine and viewport, replacing

@@ -300,6 +300,12 @@ public sealed partial class StyleEngine
     // One parsed sheet for every engine, so its rule index is built once and
     // engines built for the same document hold the same sheets.
     private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
+
+    // The modal dialog UA declarations that stay applied while a closing
+    // dialog is still rendered in the top layer during an overlay transition.
+    private static readonly IReadOnlyList<CssDeclaration> s_dialogTopLayerDeclarations =
+        new CssParser("overflow: auto; position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em)")
+            .ParseDeclarationList();
     private static readonly StyleSheet s_quirksSheet = UaStyleSheet.ParseQuirks();
     private static readonly StyleSheet s_tableContextSheet = UaStyleSheet.ParseTableContext();
     private static readonly StyleSheet s_listOptionSheet = UaStyleSheet.ParseListOption();
@@ -2533,9 +2539,10 @@ public sealed partial class StyleEngine
 
         // CSS Position 4 §3.1 applies to the element and its backdrop, not to
         // the originating element's other pseudo-elements.
+        var layerDocument = element.OwnerDocument;
+        var inTopLayer = layerDocument?.ContainsTopLayer(element) == true;
         var topLayer = context.PseudoElement is null or PseudoElement.Backdrop
-            && element.OwnerDocument is { TopLayer.Count: > 0 } layerDocument
-            && layerDocument.DocumentElement != element && layerDocument.TopLayer.Contains(element);
+            && inTopLayer && element.RenderedInTopLayer && layerDocument?.DocumentElement != element;
 
         // Top layer membership, SVG presentation attributes, attr() reads,
         // earlier URL bases and query container sizes are absent from the key.
@@ -2614,6 +2621,45 @@ public sealed partial class StyleEngine
                 layerPath: null,
                 OwnTreeContextRank,
                 UnscopedProximity);
+        }
+
+        // CSS Position 4 §3.3: adding an element to the top layer adds a
+        // UA !important overlay: auto declaration targeting it. Requesting its
+        // removal takes the rule away while the element stays pending.
+        if (inTopLayer && context.PseudoElement is null && !layerDocument!.IsPendingTopLayerRemoval(element))
+        {
+            AddCandidate(allCandidates, PropertyId.Overlay, new CascadedValue(
+                new CssKeyword("auto"),
+                true,
+                StyleOrigin.UserAgent,
+                false,
+                new Specificity(0, 0, 0),
+                order++,
+                LayerOrder.UnlayeredIndex)
+            {
+                RuleOrder = order,
+                ContextRank = OwnTreeContextRank,
+                ScopeProximity = UnscopedProximity,
+            });
+        }
+
+        if (context.PseudoElement is null && element.Namespace == Element.HtmlNamespace
+            && element.LocalName == "dialog" && HtmlDialog.NeedsModalTopLayerStyle(element))
+        {
+            AddDeclarations(
+                element,
+                s_dialogTopLayerDeclarations,
+                StyleOrigin.UserAgent,
+                false,
+                new Specificity(0, 1, 1),
+                allCandidates,
+                customCandidates,
+                ref order,
+                LayerOrder.UnlayeredIndex,
+                null,
+                OwnTreeContextRank,
+                UnscopedProximity,
+                restricted);
         }
 
         var customWinners = customCandidates.Count == 0
@@ -2966,7 +3012,7 @@ public sealed partial class StyleEngine
         PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft,
         PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap, PropertyId.FitTolerance,
         PropertyId.GridTemplateColumns, PropertyId.GridTemplateRows, PropertyId.GridAutoColumns, PropertyId.GridAutoRows,
-        PropertyId.R, PropertyId.Rx, PropertyId.Ry,
+        PropertyId.R, PropertyId.Rx, PropertyId.Ry, PropertyId.Perspective,
     ];
 
     // CSS Values 4 §6.1.1. A font-affecting property cannot use the
@@ -3116,6 +3162,11 @@ public sealed partial class StyleEngine
                 resolved = GridPlacement.ComputeTracks(resolved);
             }
             values[(int)property] = CssOpacity.Compute(property, resolved);
+        }
+
+        if (values[(int)PropertyId.Perspective] is CssNumber { Value: 0 })
+        {
+            values[(int)PropertyId.Perspective] = CssLength.Zero;
         }
 
         // CSS Values 4 §10.12: the result of a math function is clamped to

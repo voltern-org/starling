@@ -739,6 +739,16 @@ public readonly record struct FilterFunction(
     double OffsetY = 0,
     CssColor? Color = null)
 {
+    /// <summary>True when this function leaves every pixel unchanged.</summary>
+    internal bool IsNoOp() => Kind switch
+    {
+        FilterFunctionKind.Blur => !(Amount > 0),
+        FilterFunctionKind.Brightness or FilterFunctionKind.Contrast or FilterFunctionKind.Saturate or FilterFunctionKind.Opacity => Amount == 1,
+        FilterFunctionKind.Grayscale or FilterFunctionKind.Sepia or FilterFunctionKind.Invert => Amount == 0,
+        FilterFunctionKind.HueRotate => Amount == 0 || Math.Abs(Amount % 360) < 1e-9,
+        _ => false,
+    };
+
     /// <summary>
     /// σ of the Gaussian for <c>blur(&lt;length&gt;)</c>. Filter Effects 1
     /// §10.1 defines the parameter AS the standard deviation, so σ = radius —

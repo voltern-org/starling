@@ -5,6 +5,9 @@ namespace Starling.Css.UserAgent;
 public static class UaStyleSheet
 {
     public const string Source = """
+        /* CSS Position 4 §3.4: only the user agent sets overlay. */
+        * { overlay: none !important; }
+
         html, body, div, section, article, main, header, footer, nav, aside,
         p, :heading, hgroup, blockquote, pre, address, figure, figcaption,
         listing, plaintext, xmp, search, dialog,

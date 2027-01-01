@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
@@ -15,6 +16,53 @@ public sealed partial class DisplayListBuilder
     // The viewport in page CSS px: the positioning area of a
     // `background-attachment: fixed` layer (CSS Backgrounds 3 §3.3).
     private Rect _fixedBackgroundArea;
+
+    private static readonly FrozenSet<string> FixedBackgroundTransformHints = FrozenSet.ToFrozenSet(
+        ["transform", "translate", "scale", "rotate", "perspective", "transform-style"],
+        StringComparer.OrdinalIgnoreCase);
+
+    // CSS Transforms 1 §2: a transform on the element or an ancestor turns a
+    // fixed background into a scrolled one, and will-change reserves the same
+    // containing block. The root's own background is the exception.
+    private bool FixedBackgroundScrolls(Box box)
+    {
+        for (var current = box; current is not null; current = current.Parent)
+        {
+            if (_transformInputs.StyleOf(current) is not { } style)
+            {
+                continue;
+            }
+
+            if (BoxTransform.HasTransformProperty(style)
+                || style.Get(PropertyId.Perspective) is not (null or CssKeyword { Name: "none" })
+                || BoxTransform.PreservesThreeD(style)
+                || style.WillChange(FixedBackgroundTransformHints))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Solid backgrounds snap to the device grid unless an inline fragment or
+    // a transformed box paints them through its own transform.
+    private bool BackgroundColorSnaps(Box box, Matrix2D current)
+    {
+        if (box is InlineBox { Metrics: not null })
+        {
+            return false;
+        }
+
+        if (_paintPlaneMatrix is not { } plane)
+        {
+            return current is { A: 1, B: 0, C: 0, D: 1 };
+        }
+
+        return TryAffineOnPlane(plane, out var affine)
+            && Math.Abs(affine.B) <= 1e-12
+            && Math.Abs(affine.C) <= 1e-12;
+    }
 
     /// <summary>The border box of a background's box and its edge widths, in page CSS px.</summary>
     private readonly record struct BackgroundBoxes(Rect BorderBox, Edges Border, Edges Padding, CornerRadii Radii)
@@ -110,8 +158,12 @@ public sealed partial class DisplayListBuilder
             colorRect = Intersect(colorRect, fragment);
             if (colorRect.Width > 0 && colorRect.Height > 0)
             {
+                // Inline decorations follow fractional glyph and border edges.
+                var alignment = BackgroundColorSnaps(box, current)
+                    ? FillRectPixelAlignment.SnapToDevicePixels
+                    : FillRectPixelAlignment.Preserve;
                 DisplayItem fill = colorRadii.IsZero
-                    ? new FillRect(colorRect, color, FillRectPixelAlignment.Preserve)
+                    ? new FillRect(colorRect, color, alignment)
                     : new FillRoundedRect(colorRect, colorRadii, color);
                 Emit(list, fill, colorRect, current, cull);
             }
@@ -321,7 +373,7 @@ public sealed partial class DisplayListBuilder
         switch (layer.Attachment)
         {
             // Chrome and Firefox treat a fixed background under a transform as scroll.
-            case BackgroundAttachment.Fixed when current is { A: 1, B: 0, C: 0, D: 1 }:
+            case BackgroundAttachment.Fixed when !FixedBackgroundScrolls(box) && current is { A: 1, B: 0, C: 0, D: 1 }:
                 return new Rect(_fixedBackgroundArea.X - current.E, _fixedBackgroundArea.Y - current.F, _fixedBackgroundArea.Width, _fixedBackgroundArea.Height);
 
             case BackgroundAttachment.Local when box.Element is { } element && BoxCoordinates.ScrollsOverflow(style):

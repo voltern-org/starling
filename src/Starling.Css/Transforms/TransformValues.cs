@@ -99,7 +99,7 @@ public sealed record TranslateValue(LengthPercentage X, LengthPercentage Y, CssL
 
     public bool Is2D => Z.Value == 0;
 
-    /// <summary>CSS Transforms 2: a zero z is omitted, then a zero y.</summary>
+    /// <summary>Omit a zero z and a zero y length, but retain a y percentage.</summary>
     public override string ToString()
     {
         var text = new StringBuilder(X.ToString());
@@ -108,7 +108,7 @@ public sealed record TranslateValue(LengthPercentage X, LengthPercentage Y, CssL
             return text.Append(' ').Append(Y).Append(' ').Append(new LengthPercentage.Fixed(Z)).ToString();
         }
 
-        if (!Y.IsZero)
+        if (Y is not LengthPercentage.Fixed { IsZero: true })
         {
             text.Append(' ').Append(Y);
         }
@@ -157,23 +157,35 @@ public sealed record RotateValue(double AxisX, double AxisY, double AxisZ, CssAn
     /// </summary>
     public override string ToString()
     {
-        var angle = TransformMatrix.FormatNumber(Angle.InDegrees) + "deg";
-        if (AxisX == 0 && AxisY == 0 && AxisZ > 0)
+        var degrees = Angle.InDegrees;
+        if (AxisX == 0 && AxisY == 0)
         {
-            return angle;
+            if (AxisZ > 0)
+            {
+                return FormatDegrees(degrees);
+            }
+
+            if (AxisZ < 0)
+            {
+                return FormatDegrees(-degrees);
+            }
+
+            return "0 0 0 " + FormatDegrees(degrees);
         }
 
-        if (AxisY == 0 && AxisZ == 0 && AxisX > 0)
+        if (AxisY == 0 && AxisZ == 0)
         {
-            return "x " + angle;
+            return "x " + FormatDegrees(AxisX > 0 ? degrees : -degrees);
         }
 
-        if (AxisX == 0 && AxisZ == 0 && AxisY > 0)
+        if (AxisX == 0 && AxisZ == 0)
         {
-            return "y " + angle;
+            return "y " + FormatDegrees(AxisY > 0 ? degrees : -degrees);
         }
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"{TransformMatrix.FormatNumber(AxisX)} {TransformMatrix.FormatNumber(AxisY)} {TransformMatrix.FormatNumber(AxisZ)} {angle}");
+            $"{TransformMatrix.FormatNumber(AxisX)} {TransformMatrix.FormatNumber(AxisY)} {TransformMatrix.FormatNumber(AxisZ)} {FormatDegrees(degrees)}");
     }
+
+    private static string FormatDegrees(double degrees) => TransformMatrix.FormatNumber(degrees) + "deg";
 }

@@ -555,6 +555,7 @@ public sealed record AnimationDeclaration(
     // The string "none" names a keyframes rule. The keyword disables it.
     internal bool QuotedName { get; init; }
     internal ShadowRoot? NameScope { get; init; }
+    internal CompositeOperation Composition { get; init; }
 }
 
 public enum AnimationDirection { Normal, Reverse, Alternate, AlternateReverse }

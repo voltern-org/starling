@@ -11,6 +11,16 @@ using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Svg;
 
+/// <summary>The reference box <c>transform-box</c> selects for an SVG element.
+/// <c>content-box</c> and <c>border-box</c> map to <see cref="FillBox"/> and
+/// <see cref="StrokeBox"/> because SVG elements have no CSS layout box.</summary>
+internal enum SvgTransformBox
+{
+    ViewBox = 0,
+    FillBox,
+    StrokeBox,
+}
+
 /// <summary>
 /// One node of a retained SVG render tree. The markup front end builds the
 /// tree from an SVG document and <see cref="InlineSvgScene"/> from the DOM
@@ -73,11 +83,22 @@ internal abstract class SvgNode
 
     public SvgTransform Transform { get; set; } = SvgTransform.None.Instance;
 
+    public (double Depth, CssValue Origin)? Perspective { get; set; }
+
     /// <summary><c>transform-origin</c>, or null for 0 0.</summary>
     public CssValue? TransformOrigin { get; set; }
 
-    /// <summary>True when <c>transform-box</c> is a box of the element's own geometry.</summary>
-    public bool TransformBoxIsObject { get; set; }
+    /// <summary>The <c>transform-box</c> reference box.</summary>
+    public SvgTransformBox TransformBox { get; set; } = SvgTransformBox.ViewBox;
+
+    /// <summary>The CSS <c>translate</c> property, or null for <c>none</c>.</summary>
+    public TranslateValue? Translate { get; set; }
+
+    /// <summary>The CSS <c>rotate</c> property, or null for <c>none</c>.</summary>
+    public RotateValue? Rotate { get; set; }
+
+    /// <summary>The CSS <c>scale</c> property, or null for <c>none</c>.</summary>
+    public ScaleValue? Scale { get; set; }
 
     /// <summary>The ids that <c>clip-path</c>, <c>mask</c> and <c>filter</c> reference.</summary>
     public string? ClipPathRef { get; set; }
@@ -471,6 +492,9 @@ internal abstract class SvgNode
             public float? Width { get; set; }
 
             public float? Height { get; set; }
+
+            /// <summary>The <c>patternTransform</c> attribute, which maps the pattern onto the referencing element's user space.</summary>
+            public TransformMatrix? PatternTransform { get; set; }
         }
     }
 

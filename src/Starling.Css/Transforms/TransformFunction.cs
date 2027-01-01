@@ -13,6 +13,9 @@ public abstract record TransformFunction
     {
     }
 
+    /// <summary>The function name that the value serializes as, when one is known.</summary>
+    internal TransformFunctionSyntax Syntax { get; init; }
+
     /// <summary>The function's matrix, with percentages resolved against the context's reference box.</summary>
     public abstract TransformMatrix ToMatrix(in TransformContext context);
 
@@ -38,7 +41,22 @@ public abstract record TransformFunction
 
         public override bool NeedsContext => X.NeedsContext || Y.NeedsContext;
 
-        public override string ToString() => $"translate({X}, {Y})";
+        public override string ToString()
+        {
+            if (Syntax == TransformFunctionSyntax.TranslateX)
+            {
+                return $"translateX({X})";
+            }
+
+            if (Syntax == TransformFunctionSyntax.TranslateY)
+            {
+                return $"translateY({Y})";
+            }
+
+            return Syntax == TransformFunctionSyntax.Translate && Y is LengthPercentage.Fixed { Length.Value: 0 }
+                ? $"translate({X})"
+                : $"translate({X}, {Y})";
+        }
     }
 
     /// <summary><c>translate3d()</c> and <c>translateZ()</c>.</summary>
@@ -51,7 +69,10 @@ public abstract record TransformFunction
 
         public override bool NeedsContext => X.NeedsContext || Y.NeedsContext || !Z.Unit.IsAbsolute();
 
-        public override string ToString() => $"translate3d({X}, {Y}, {new LengthPercentage.Fixed(Z)})";
+        public override string ToString()
+            => Syntax == TransformFunctionSyntax.TranslateZ
+                ? $"translateZ({new LengthPercentage.Fixed(Z)})"
+                : $"translate3d({X}, {Y}, {new LengthPercentage.Fixed(Z)})";
     }
 
     /// <summary><c>scale()</c>, <c>scaleX()</c> and <c>scaleY()</c>.</summary>
@@ -61,7 +82,13 @@ public abstract record TransformFunction
 
         public override bool Is2D => true;
 
-        public override string ToString() => $"scale({Number(X)}, {Number(Y)})";
+        public override string ToString() => Syntax switch
+        {
+            TransformFunctionSyntax.ScaleX => $"scaleX({Number(X)})",
+            TransformFunctionSyntax.ScaleY => $"scaleY({Number(Y)})",
+            TransformFunctionSyntax.Scale when X == Y => $"scale({Number(X)})",
+            _ => $"scale({Number(X)}, {Number(Y)})",
+        };
     }
 
     /// <summary><c>scale3d()</c> and <c>scaleZ()</c>.</summary>
@@ -71,7 +98,10 @@ public abstract record TransformFunction
 
         public override bool Is2D => false;
 
-        public override string ToString() => $"scale3d({Number(X)}, {Number(Y)}, {Number(Z)})";
+        public override string ToString()
+            => Syntax == TransformFunctionSyntax.ScaleZ
+                ? $"scaleZ({Number(Z)})"
+                : $"scale3d({Number(X)}, {Number(Y)}, {Number(Z)})";
     }
 
     /// <summary>The 2D <c>rotate()</c>.</summary>
@@ -92,7 +122,17 @@ public abstract record TransformFunction
 
         public override bool Is2D => false;
 
-        public override string ToString() => $"rotate3d({Number(X)}, {Number(Y)}, {Number(Z)}, {FormatAngle(Angle)})";
+        public override string ToString()
+        {
+            var angle = FormatAngle(Angle);
+            return Syntax switch
+            {
+                TransformFunctionSyntax.RotateX => $"rotateX({angle})",
+                TransformFunctionSyntax.RotateY => $"rotateY({angle})",
+                TransformFunctionSyntax.RotateZ => $"rotateZ({angle})",
+                _ => $"rotate3d({Number(X)}, {Number(Y)}, {Number(Z)}, {angle})",
+            };
+        }
     }
 
     /// <summary><c>skew()</c>.</summary>

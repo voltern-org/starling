@@ -520,6 +520,7 @@ public sealed class SelectorParser
     {
         PseudoElement.Part => child is not (PseudoElement.Part or PseudoElement.Slotted),
         PseudoElement.Before or PseudoElement.After => child == PseudoElement.Marker,
+        PseudoElement.Slotted when child == PseudoElement.Backdrop => true,
         PseudoElement.Slotted or PseudoElement.DetailsContent or PseudoElement.Picker =>
             child is PseudoElement.Before or PseudoElement.After or PseudoElement.Marker or PseudoElement.Placeholder
                 or PseudoElement.FileSelectorButton or PseudoElement.DetailsContent or PseudoElement.Picker

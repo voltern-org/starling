@@ -721,6 +721,110 @@ internal sealed partial class BlockLayout
             && box.Style!.Get(PropertyId.Display) is CssKeyword { Name: var display }
             && display.StartsWith("inline", StringComparison.OrdinalIgnoreCase);
 
+    // Inline-level out-of-flow boxes in a block-level line align to the
+    // text-align position of the line they would have occupied (CSS Position 3
+    // §3.5.3 and CSS 2.1 §10.3.7). The inline pass records the line start.
+    private static void AlignDirectInlineOutOfFlow(Box.Box anonymous, double containerWidth)
+    {
+        if (anonymous.Style is not { } style)
+        {
+            return;
+        }
+
+        var mode = style.Get(PropertyId.WritingMode);
+        if (mode is CssKeyword { Name: not "horizontal-tb" }
+            || HasVisibleInlineContent(anonymous))
+        {
+            return;
+        }
+
+        foreach (var child in anonymous.Children)
+        {
+            if (!IsInlineLevelOutOfFlow(child))
+            {
+                continue;
+            }
+
+            var top = child.StaticY;
+            var bottom = top + Math.Max(child.StaticLineSize, 1);
+            var left = 0d;
+            var right = containerWidth;
+            foreach (var sibling in anonymous.Children)
+            {
+                var side = GetFloatSide(sibling.Style);
+                if (side is null || sibling.Frame.Y >= bottom || sibling.Frame.Bottom <= top)
+                {
+                    continue;
+                }
+
+                if (side == "left")
+                {
+                    left = Math.Max(left, sibling.Frame.Right);
+                }
+                else
+                {
+                    right = Math.Min(right, sibling.Frame.X);
+                }
+            }
+
+            var rtl = style.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+            var align = (style.Get(PropertyId.TextAlignAll) as CssKeyword)?.Name ?? "start";
+            if (align is "start" or "justify" && left == 0 && right == containerWidth)
+            {
+                continue;
+            }
+
+            align = BlockJustification.LegacyTextPosition(align) ?? align;
+            var physical = align switch
+            {
+                "start" or "justify" => rtl ? "right" : "left",
+                "end" => rtl ? "left" : "right",
+                _ => align,
+            };
+            var fraction = physical switch
+            {
+                "center" => 0.5,
+                "right" => 1,
+                _ => 0,
+            };
+            child.SetStaticPosition(left + (right - left) * fraction, child.StaticY, fromRight: rtl);
+        }
+    }
+
+    private static bool HasVisibleInlineContent(Box.Box box)
+    {
+        var stack = new Stack<Box.Box>();
+        stack.Push(box);
+        while (stack.TryPop(out var node))
+        {
+            if (node is TextBox text)
+            {
+                foreach (var fragment in text.Fragments)
+                {
+                    if (!string.IsNullOrWhiteSpace(fragment.Text) && fragment.Width > 0 && fragment.Height > 0)
+                    {
+                        return true;
+                    }
+                }
+
+                continue;
+            }
+
+            if (!ReferenceEquals(node, box) && node.Style is { } nodeStyle
+                && (IsOutOfFlow(nodeStyle) || IsFloat(nodeStyle)))
+            {
+                continue;
+            }
+
+            foreach (var child in node.Children)
+            {
+                stack.Push(child);
+            }
+        }
+
+        return false;
+    }
+
     private void LayoutBlock(Box.Box child, double containerWidth, double? containerHeight, ref BlockFlow flow, bool measure, bool reuseHeight, FloatSpace floats)
     {
         // Incremental reuse: a clean subtree laid out under the same constraint
@@ -783,6 +887,10 @@ internal sealed partial class BlockLayout
             child.Border = Edges.Zero;
 
             var inlineHeight = _inline.Layout(child, containerWidth, measure, verticalLines: false, containerHeight, floats with { Y = floats.Y + flow.PendingY });
+            if (!measure)
+            {
+                AlignDirectInlineOutOfFlow(child, containerWidth);
+            }
             flow.PlaceLines(child, containerWidth, inlineHeight);
             child.TouchesFloats = besideFloats || floats.Context.Count != floatCount;
             Stamp(child, cs, measure);
@@ -1476,7 +1584,8 @@ internal sealed partial class BlockLayout
                 resolved = MaxContentWidth(box, containerWidth);
                 return true;
             case CssKeyword { Name: "fit-content" }:
-                resolved = FitContentWidth(box, available, containerWidth);
+                resolved = box is ImageBox { Natural: NaturalDimensions.RatioOnly }
+                    ? available : FitContentWidth(box, available, containerWidth);
                 return true;
             case CssFunctionValue { Name: "fit-content" } f when f.Arguments.Count == 1:
                 {

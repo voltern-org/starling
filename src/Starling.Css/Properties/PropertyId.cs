@@ -456,4 +456,7 @@ public enum PropertyId
     ViewTransitionName,
     FontPalette,
     TextGroupAlign,
+
+    // CSS Position 4 §3.4.
+    Overlay,
 }

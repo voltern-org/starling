@@ -166,6 +166,12 @@ public static class BoxCoordinates
                 return map.Build();
             }
 
+            if ((parent.Element is not null || parent.Generated is not null)
+                && !BoxTransform.UsesPreserveThreeD(parent, inputs))
+            {
+                map.Flatten();
+            }
+
             current = parent;
         }
 
@@ -178,7 +184,7 @@ public static class BoxCoordinates
         return map.Build();
     }
 
-    private static bool IsScrollKeyword(CssValue? value)
+    internal static bool IsScrollKeyword(CssValue? value)
         => value is CssKeyword { Name: var n }
            && (n.Equals("scroll", StringComparison.OrdinalIgnoreCase) || n.Equals("auto", StringComparison.OrdinalIgnoreCase)
                || n.Equals("hidden", StringComparison.OrdinalIgnoreCase));
@@ -188,18 +194,19 @@ public static class BoxCoordinates
            && (IsScrollKeyword(value)
                || n.Equals("clip", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Accumulates a translation until the first transform, then a plane map.</summary>
+    /// <summary>Accumulates translations until the first transform, then a 3D matrix until flattening drops depth.</summary>
     private struct BoxMapBuilder
     {
+        private static readonly Css.Transforms.TransformMatrix Flattened = Css.Transforms.TransformMatrix.Scale(1, 1, 0);
         private double _dx;
         private double _dy;
-        private PlaneMap? _plane;
+        private Css.Transforms.TransformMatrix? _matrix;
 
         public void Translate(double x, double y)
         {
-            if (_plane is { } plane)
+            if (_matrix is { } matrix)
             {
-                _plane = plane.ThenTranslate(x, y);
+                _matrix = Css.Transforms.TransformMatrix.Translate(x, y, 0).Multiply(matrix);
             }
             else
             {
@@ -210,13 +217,22 @@ public static class BoxCoordinates
 
         public void Transform(in Css.Transforms.TransformMatrix matrix)
         {
-            var step = PlaneMap.FromMatrix(matrix);
-            _plane = _plane is { } plane
-                ? plane.Then(step)
-                : PlaneMap.Translation(_dx, _dy).Then(step);
+            _matrix = _matrix is { } current
+                ? matrix.Multiply(current)
+                : matrix.Multiply(Css.Transforms.TransformMatrix.Translate(_dx, _dy, 0));
+            _dx = 0;
+            _dy = 0;
         }
 
-        public readonly BoxMap Build() => _plane is { } plane ? new BoxMap(plane) : new BoxMap(_dx, _dy);
+        public void Flatten()
+        {
+            if (_matrix is { } matrix)
+            {
+                _matrix = Flattened.Multiply(matrix);
+            }
+        }
+
+        public readonly BoxMap Build() => _matrix is { } matrix ? new BoxMap(PlaneMap.FromMatrix(matrix)) : new BoxMap(_dx, _dy);
     }
 }
 
@@ -318,7 +334,14 @@ public readonly struct BoxMap
             }
         }
 
-        return double.IsPositiveInfinity(minX) ? default : new Rect(minX, minY, maxX - minX, maxY - minY);
+        return double.IsPositiveInfinity(minX) ? default : new Rect(minX, minY, Extent(maxX - minX), Extent(maxY - minY));
+
+        // Composed rotations can leave an integral extent one representable value off.
+        static double Extent(double value)
+        {
+            var integer = Math.Round(value);
+            return Math.Abs(value - integer) <= Math.BitIncrement(value) - value ? integer : value;
+        }
 
         void Include(double x, double y)
         {

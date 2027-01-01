@@ -15,130 +15,52 @@ public static class MatrixDecomposition
     /// </summary>
     public static bool TryInterpolate(in TransformMatrix from, in TransformMatrix to, double progress, out TransformMatrix result)
     {
-        if (from.Is2D && to.Is2D)
-        {
-            if (!TryDecompose2D(from, out var a) || !TryDecompose2D(to, out var b))
-            {
-                result = default;
-                return false;
-            }
-
-            result = Recompose2D(Interpolate2D(a, b, progress));
-            return true;
-        }
-
-        if (!TryDecompose3D(from, out var a3) || !TryDecompose3D(to, out var b3))
+        if (!TryDecompose3D(from, out var a) || !TryDecompose3D(to, out var b))
         {
             result = default;
             return false;
         }
 
-        result = Recompose3D(Interpolate3D(a3, b3, progress));
+        // Recomposition can introduce depth rounding errors at an exact endpoint.
+        result = progress switch
+        {
+            0 => from,
+            1 => to,
+            _ => Recompose3D(Interpolate3D(a, b, progress)),
+        };
+        if (from.Is2D && to.Is2D)
+        {
+            result = To2D(result);
+        }
+
         return true;
     }
 
-    private readonly record struct Decomposed2D(
-        double TranslateX, double TranslateY, double ScaleX, double ScaleY, double AngleDegrees,
-        double M11, double M12, double M21, double M22);
-
-    private static bool TryDecompose2D(in TransformMatrix m, out Decomposed2D result)
+    /// <summary>
+    /// Adds <paramref name="from"/> and <paramref name="to"/> after decomposition.
+    /// Returns false when either matrix cannot be decomposed.
+    /// </summary>
+    internal static bool TryAccumulate(in TransformMatrix from, in TransformMatrix to, out TransformMatrix result)
     {
-        double row0x = m.M11, row0y = m.M12, row1x = m.M21, row1y = m.M22;
-        var determinant = (row0x * row1y) - (row0y * row1x);
-        if (determinant == 0 || !double.IsFinite(determinant))
+        if (!TryDecompose3D(from, out var a) || !TryDecompose3D(to, out var b))
         {
             result = default;
             return false;
         }
 
-        var scaleX = Math.Sqrt((row0x * row0x) + (row0y * row0y));
-        var scaleY = Math.Sqrt((row1x * row1x) + (row1y * row1y));
-
-        // A negative determinant means one axis was flipped: flip the axis
-        // with the smaller unit-vector component.
-        if (determinant < 0)
+        result = Recompose3D(Accumulate3D(a, b));
+        if (from.Is2D && to.Is2D)
         {
-            if (row0x < row1y)
-            {
-                scaleX = -scaleX;
-            }
-            else
-            {
-                scaleY = -scaleY;
-            }
+            result = To2D(result);
         }
 
-        if (scaleX != 0)
-        {
-            row0x /= scaleX;
-            row0y /= scaleX;
-        }
-
-        if (scaleY != 0)
-        {
-            row1x /= scaleY;
-            row1y /= scaleY;
-        }
-
-        var angle = Math.Atan2(row0y, row0x);
-        if (angle != 0)
-        {
-            // Remove the rotation: multiply by rotate(-angle).
-            var sn = -row0y;
-            var cs = row0x;
-            double m11 = row0x, m12 = row0y, m21 = row1x, m22 = row1y;
-            row0x = (cs * m11) - (sn * m12);
-            row0y = (sn * m11) + (cs * m12);
-            row1x = (cs * m21) - (sn * m22);
-            row1y = (sn * m21) + (cs * m22);
-        }
-
-        result = new Decomposed2D(m.M41, m.M42, scaleX, scaleY, angle * 180 / Math.PI, row0x, row0y, row1x, row1y);
-        return double.IsFinite(scaleX) && double.IsFinite(scaleY);
+        return true;
     }
 
-    private static Decomposed2D Interpolate2D(Decomposed2D a, Decomposed2D b, double p)
-    {
-        // An x flip in one and a y flip in the other become an unflipped rotation.
-        if ((a.ScaleX < 0 && b.ScaleY < 0) || (a.ScaleY < 0 && b.ScaleX < 0))
-        {
-            a = a with { ScaleX = -a.ScaleX, ScaleY = -a.ScaleY, AngleDegrees = a.AngleDegrees + (a.AngleDegrees < 0 ? 180 : -180) };
-        }
-
-        var angleA = a.AngleDegrees == 0 ? 360 : a.AngleDegrees;
-        var angleB = b.AngleDegrees == 0 ? 360 : b.AngleDegrees;
-
-        // Do not rotate the long way round.
-        if (Math.Abs(angleA - angleB) > 180)
-        {
-            if (angleA > angleB)
-            {
-                angleA -= 360;
-            }
-            else
-            {
-                angleB -= 360;
-            }
-        }
-
-        return new Decomposed2D(
-            Lerp(a.TranslateX, b.TranslateX, p), Lerp(a.TranslateY, b.TranslateY, p),
-            Lerp(a.ScaleX, b.ScaleX, p), Lerp(a.ScaleY, b.ScaleY, p),
-            Lerp(angleA, angleB, p),
-            Lerp(a.M11, b.M11, p), Lerp(a.M12, b.M12, p), Lerp(a.M21, b.M21, p), Lerp(a.M22, b.M22, p));
-    }
-
-    // translate × rotate × remaining 2x2 × scale, the inverse of TryDecompose2D.
-    // The interpolation can carry a whole turn as 360, so the angle is reduced
-    // first to keep an unrotated result exact.
-    private static TransformMatrix Recompose2D(Decomposed2D d)
-    {
-        var remainder = TransformMatrix.FromAffine(d.M11, d.M12, d.M21, d.M22, 0, 0);
-        return TransformMatrix.Translate(d.TranslateX, d.TranslateY, 0)
-            .Multiply(TransformMatrix.Rotate(d.AngleDegrees % 360 * Math.PI / 180))
-            .Multiply(remainder)
-            .Multiply(TransformMatrix.Scale(d.ScaleX, d.ScaleY, 1));
-    }
+    // The 3D decomposition leaves small off-plane terms for a planar rotation;
+    // the exact result for planar inputs is the 2D projection.
+    private static TransformMatrix To2D(in TransformMatrix matrix)
+        => TransformMatrix.FromAffine(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M41, matrix.M42);
 
     private readonly record struct Vector3(double X, double Y, double Z)
     {
@@ -179,7 +101,7 @@ public static class MatrixDecomposition
         // The perspective-free matrix also tests the upper 3x3 for singularity.
         var perspectiveFree = new TransformMatrix(
             m[0], m[1], m[2], 0, m[4], m[5], m[6], 0, m[8], m[9], m[10], 0, m[12], m[13], m[14], 1);
-        if (perspectiveFree.Determinant == 0)
+        if (perspectiveFree.Determinant == 0 || !double.IsFinite(perspectiveFree.Determinant))
         {
             return false;
         }
@@ -264,6 +186,25 @@ public static class MatrixDecomposition
         Lerp(a.PerspectiveX, b.PerspectiveX, p), Lerp(a.PerspectiveY, b.PerspectiveY, p),
         Lerp(a.PerspectiveZ, b.PerspectiveZ, p), Lerp(a.PerspectiveW, b.PerspectiveW, p),
         Slerp(a.Rotation, b.Rotation, p));
+
+    // CSS Transforms 2 §15: translations, skews and perspective components add,
+    // one-based scale and perspective-w components combine as a + b - 1, and
+    // rotations compose as quaternion products.
+    private static Decomposed3D Accumulate3D(Decomposed3D a, Decomposed3D b) => new(
+        new Vector3(a.Translate.X + b.Translate.X, a.Translate.Y + b.Translate.Y, a.Translate.Z + b.Translate.Z),
+        new Vector3(a.Scale.X + b.Scale.X - 1, a.Scale.Y + b.Scale.Y - 1, a.Scale.Z + b.Scale.Z - 1),
+        new Vector3(a.Skew.X + b.Skew.X, a.Skew.Y + b.Skew.Y, a.Skew.Z + b.Skew.Z),
+        a.PerspectiveX + b.PerspectiveX,
+        a.PerspectiveY + b.PerspectiveY,
+        a.PerspectiveZ + b.PerspectiveZ,
+        a.PerspectiveW + b.PerspectiveW - 1,
+        Multiply(a.Rotation, b.Rotation));
+
+    private static Quaternion Multiply(Quaternion a, Quaternion b) => new(
+        (a.W * b.X) + (a.X * b.W) + (a.Y * b.Z) - (a.Z * b.Y),
+        (a.W * b.Y) - (a.X * b.Z) + (a.Y * b.W) + (a.Z * b.X),
+        (a.W * b.Z) + (a.X * b.Y) - (a.Y * b.X) + (a.Z * b.W),
+        (a.W * b.W) - (a.X * b.X) - (a.Y * b.Y) - (a.Z * b.Z));
 
     private static Quaternion Slerp(Quaternion a, Quaternion b, double p)
     {

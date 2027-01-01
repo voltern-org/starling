@@ -10,6 +10,46 @@ namespace Starling.Css.Transforms;
 public static class TransformOrigin
 {
     /// <summary>
+    /// The resolved value of <c>transform-origin</c> or <c>perspective-origin</c>
+    /// in px against a reference box, or null when <paramref name="value"/>
+    /// does not parse as a position. A zero z offset is omitted.
+    /// </summary>
+    internal static string? ResolveText(bool perspective, CssValue? value, double width, double height)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        IReadOnlyList<CssValue> components = value is CssValueList list ? list.Values : [value];
+        CssValue? z = null;
+        if (!perspective && components.Count == 3)
+        {
+            z = components[2];
+            if (!IsLength(z))
+            {
+                return null;
+            }
+
+            components = [components[0], components[1]];
+        }
+
+        if (!CssBackground.TryParsePosition(components, out var position))
+        {
+            return null;
+        }
+
+        var x = FormatPx(position.X.Resolve(width, 0));
+        var y = FormatPx(position.Y.Resolve(height, 0));
+        if (z is null || ResolveLength(z) is not { } zText || zText == "0px")
+        {
+            return x + " " + y;
+        }
+
+        return x + " " + y + " " + zText;
+    }
+
+    /// <summary>
     /// The origin as an offset from the reference box's top-left corner, in
     /// px. Keyword pairs accept either axis order, a single value centres the
     /// other axis, and a third value is the z offset. The initial value and
@@ -55,4 +95,17 @@ public static class TransformOrigin
             CssKeyword { Name: "right" or "bottom" } => size,
             _ => size * 0.5,
         };
+
+    private static bool IsLength(CssValue value)
+        => value is CssLength or CssNumber { Value: 0 } or CssCalc { Expression.Type: NumericType.Length };
+
+    private static string? ResolveLength(CssValue value) => value switch
+    {
+        CssLength length => FormatPx(TransformContext.ToPx(length)),
+        CssNumber { Value: 0 } => "0px",
+        CssCalc calc => FormatPx(TransformContext.ResolveCalc(calc, 0)),
+        _ => null,
+    };
+
+    private static string FormatPx(double value) => TransformMatrix.FormatNumber(value) + "px";
 }

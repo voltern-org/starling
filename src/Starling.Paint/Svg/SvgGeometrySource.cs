@@ -58,8 +58,9 @@ public static class SvgGeometrySource
             }
 
             // Object bounding boxes call PathFor, which writes a viewport-specific cache.
-            var local = node.TransformBoxIsObject && node.Transform is not SvgTransform.None ? CopyForBounds(node) : node;
-            var matrix = SvgRenderer.LocalTransform(local, viewport) * placement;
+            var hasTransform = node.Transform is not SvgTransform.None || node.Translate is not null || node.Rotate is not null || node.Scale is not null;
+            var local = node.TransformBox != SvgTransformBox.ViewBox && hasTransform ? CopyForBounds(node) : node;
+            var matrix = SvgRenderer.LocalTransform(local, viewport, style) * placement;
             if (node is SvgNode.Shape shape)
             {
                 style.Opacity *= opacity;

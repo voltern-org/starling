@@ -26,6 +26,25 @@ internal static class BlockFragmentation
         {
             foreach (var child in parent.Children)
             {
+                if (verticalWriting && child is TextBox textBox)
+                {
+                    ProjectTextFragments(textBox, sourceX, sourceY, targetX, targetY);
+                    continue;
+                }
+
+                // Inline boxes share their parent's coordinates; only their
+                // text fragments and out-of-flow children move.
+                if (verticalWriting && child is InlineBox)
+                {
+                    Project(child, sourceX, sourceY, targetX, targetY);
+                    continue;
+                }
+
+                if (verticalWriting && child.Style is { } childStyle && Block.BlockLayout.IsOutOfFlow(childStyle))
+                {
+                    continue;
+                }
+
                 var source = child.Frame.Translate(sourceX, sourceY);
                 var start = axis switch
                 {
@@ -85,6 +104,45 @@ internal static class BlockFragmentation
                     var dy = child.Border.Top + child.Padding.Top;
                     Project(child, source.X + dx, source.Y + dy, left + dx, top + dy);
                 }
+            }
+        }
+
+        void ProjectTextFragments(TextBox text, double sourceX, double sourceY, double targetX, double targetY)
+        {
+            for (var i = 0; i < text.Fragments.Count; i++)
+            {
+                var fragment = text.Fragments[i];
+                var block = fragment.X + sourceX;
+                if (axis == BlockFragmentAxis.RightToLeft)
+                {
+                    block = originalSize - block - fragment.Width;
+                }
+                BlockFragment? target = null;
+                foreach (var part in parts)
+                {
+                    if (block >= part.BlockOffset && block < part.BlockOffset + BlockSize(part.BorderBox))
+                    {
+                        target = part;
+                        break;
+                    }
+                }
+
+                if (target is not { } fragmentPart)
+                {
+                    continue;
+                }
+
+                var within = axis == BlockFragmentAxis.RightToLeft
+                    ? fragmentPart.BorderBox.Width - (block - fragmentPart.BlockOffset) - fragment.Width
+                    : block - fragmentPart.BlockOffset;
+                if (within < 0)
+                {
+                    within = 0;
+                }
+
+                var x = fragmentPart.BorderBox.X + within - targetX;
+                var y = fragmentPart.BorderBox.Y + fragment.Y + sourceY - targetY;
+                text.Fragments[i] = fragment with { X = x, Y = y };
             }
         }
 

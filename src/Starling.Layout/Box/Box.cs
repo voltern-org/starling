@@ -129,6 +129,8 @@ public abstract class Box
 
     internal GeneratedPseudo? Generated { get; set; }
 
+    internal Element? ParentThroughContents { get; set; }
+
     internal Inline.FirstTextRules? FirstTextRules { get; set; }
     internal FirstLineFragment? FirstLine { get; set; }
 

@@ -29,12 +29,19 @@ public static class BoxTransform
             return null;
         }
 
-        if (inputs.StyleOf(box) is not { } style || !HasTransformProperty(style) || !IsTransformable(box, style))
+        if (inputs.StyleOf(box) is not { } style || !IsTransformable(box, style))
         {
             return null;
         }
 
-        var matrix = OwnMatrix(box, style);
+        TransformMatrix? own = HasTransformProperty(style) ? OwnMatrix(box, style) : null;
+        var preserves = UsesPreserveThreeD(style);
+        if ((own is not { IsIdentity: false }) && !preserves)
+        {
+            return null;
+        }
+
+        var matrix = own ?? TransformMatrix.Identity;
         if (ParentPerspective(box, inputs) is { } perspective)
         {
             matrix = perspective.Multiply(matrix);
@@ -98,7 +105,7 @@ public static class BoxTransform
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
-        if (inputs.StyleOf(box) is not { } style || !HidesBackface(style))
+        if (inputs.StyleOf(box) is not { } style || !HidesBackface(style) || !IsTransformable(box, style))
         {
             return false;
         }
@@ -106,9 +113,9 @@ public static class BoxTransform
         var accumulated = TryGetLocalMatrix(box, inputs) ?? TransformMatrix.Identity;
         var current = box;
         while (ElementParent(current, out var offsetX, out var offsetY) is { } parent
-            && inputs.StyleOf(parent) is { } parentStyle && UsesPreserveThreeD(parentStyle))
+            && inputs.StyleOf(parent) is { } parentStyle && IsTransformable(parent, parentStyle) && UsesPreserveThreeD(parentStyle))
         {
-            accumulated = accumulated.About(offsetX, offsetY);
+            accumulated = TransformMatrix.Translate(offsetX, offsetY, 0).Multiply(accumulated);
             if (TryGetLocalMatrix(parent, inputs) is { } parentMatrix)
             {
                 accumulated = parentMatrix.Multiply(accumulated);
@@ -142,6 +149,38 @@ public static class BoxTransform
         return PreservesThreeD(style) && !HasGroupingProperty(style);
     }
 
+    /// <summary>True when <paramref name="box"/> takes part in 3D space through its used <c>transform-style</c>.</summary>
+    internal static bool UsesPreserveThreeD(Box.Box box, TransformInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(inputs);
+        return inputs.StyleOf(box) is { } style && IsTransformable(box, style) && UsesPreserveThreeD(style);
+    }
+
+    /// <summary>
+    /// The box's own matrix and its matrix under its parent's perspective,
+    /// when the parent element has a perspective that applies to the box.
+    /// </summary>
+    internal static bool TryGetPerspectiveProjection(
+        Box.Box box, TransformInputs inputs, out TransformMatrix own, out TransformMatrix projected)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(inputs);
+        own = default;
+        projected = default;
+        if (ParentPerspective(box, inputs) is null
+            || inputs.StyleOf(box) is not { } style
+            || !IsTransformable(box, style)
+            || TryGetLocalMatrix(box, inputs) is not { } matrix)
+        {
+            return false;
+        }
+
+        own = HasTransformProperty(style) ? OwnMatrix(box, style) : TransformMatrix.Identity;
+        projected = matrix;
+        return true;
+    }
+
     /// <summary>
     /// The box whose 3D rendering context <paramref name="box"/> takes part
     /// in: its parent element box when that box uses preserve-3d, else null.
@@ -151,7 +190,8 @@ public static class BoxTransform
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
-        return ElementParent(box, out _, out _) is { } parent && inputs.StyleOf(parent) is { } style && UsesPreserveThreeD(style)
+        return inputs.StyleOf(box) is { } boxStyle && IsTransformable(box, boxStyle)
+            && ElementParent(box, out _, out _) is { } parent && UsesPreserveThreeD(parent, inputs)
             ? parent
             : null;
     }
@@ -166,7 +206,7 @@ public static class BoxTransform
     {
         ArgumentNullException.ThrowIfNull(box);
         ArgumentNullException.ThrowIfNull(inputs);
-        return inputs.StyleOf(box) is { } style && UsesPreserveThreeD(style) && ThreeDContextParent(box, inputs) is null
+        return UsesPreserveThreeD(box, inputs) && ThreeDContextParent(box, inputs) is null
             && ContextHasDepth(box, inputs);
     }
 
@@ -175,7 +215,7 @@ public static class BoxTransform
     {
         foreach (var child in member.Children)
         {
-            if (child.Element is null)
+            if (child.Element is null && child.Generated is null)
             {
                 // An anonymous wrapper's element children still take part through the member.
                 if (ContextHasDepth(child, inputs))
@@ -187,12 +227,13 @@ public static class BoxTransform
             }
 
             if (TryGetLocalMatrix(child, inputs) is { } matrix
-                && (matrix.M13 != 0 || matrix.M23 != 0 || matrix.M43 != 0 || matrix.M14 != 0 || matrix.M24 != 0))
+                && (Math.Abs(matrix.M13) > 1e-9 || Math.Abs(matrix.M23) > 1e-9 || Math.Abs(matrix.M43) > 1e-9
+                    || Math.Abs(matrix.M14) > 1e-9 || Math.Abs(matrix.M24) > 1e-9))
             {
                 return true;
             }
 
-            if (inputs.StyleOf(child) is { } style && UsesPreserveThreeD(style) && ContextHasDepth(child, inputs))
+            if (UsesPreserveThreeD(child, inputs) && ContextHasDepth(child, inputs))
             {
                 return true;
             }
@@ -211,6 +252,7 @@ public static class BoxTransform
                 _ => false,
             }
             || style.Get(PropertyId.Filter) is not (null or CssKeyword { Name: "none" })
+            || style.Get(PropertyId.BackdropFilter) is not (null or CssKeyword { Name: "none" })
             || style.Get(PropertyId.ClipPath) is CssClipPath { IsNone: false }
             || style.Get(PropertyId.MaskImage) is not (null or CssKeyword { Name: "none" })
             || style.Get(PropertyId.Isolation) is CssKeyword { Name: "isolate" }
@@ -299,7 +341,8 @@ public static class BoxTransform
     private static TransformMatrix? ParentPerspective(Box.Box box, TransformInputs inputs)
     {
         var parent = ElementParent(box, out var offsetX, out var offsetY);
-        if (parent is null || inputs.StyleOf(parent) is not { } style || style.Get(PropertyId.Perspective) is not CssLength depth)
+        if (parent is null || inputs.StyleOf(parent) is not { } style || !IsTransformable(parent, style)
+            || style.Get(PropertyId.Perspective) is not CssLength depth)
         {
             return null;
         }
@@ -322,14 +365,20 @@ public static class BoxTransform
     }
 
     /// <summary>
-    /// The nearest ancestor box with an element, and the offset of
-    /// <paramref name="box"/>'s border box from that ancestor's border box.
+    /// The direct parent element's box, and the offset of <paramref name="box"/>'s
+    /// border box from that box's border box. Null when the DOM parent has no box
+    /// on the ancestor chain, as for a block hoisted out of an inline.
     /// </summary>
     private static Box.Box? ElementParent(Box.Box box, out double offsetX, out double offsetY)
     {
-        // A frame is relative to its parent's content box.
         offsetX = box.Frame.X;
         offsetY = box.Frame.Y;
+        var parentElement = box.ParentThroughContents ?? box.Element?.ParentElement ?? box.Generated?.Origin;
+        if (parentElement is null)
+        {
+            return null;
+        }
+
         var parent = box.Parent;
         while (parent is not null)
         {
@@ -337,7 +386,7 @@ public static class BoxTransform
             offsetY += parent.Border.Top + parent.Padding.Top;
             if (parent is not { Element: null, Parent: not null })
             {
-                break;
+                return ReferenceEquals(parent.Element, parentElement) ? parent : null;
             }
 
             offsetX += parent.Frame.X;
@@ -345,6 +394,6 @@ public static class BoxTransform
             parent = parent.Parent;
         }
 
-        return parent;
+        return null;
     }
 }

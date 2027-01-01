@@ -212,7 +212,8 @@ public static class StackingOrder
         // fixed, sticky, opacity, transform, will-change, filter, isolation
         // and backdrop-filter. A hover re-cascade passes a different style.
         var hints = ReferenceEquals(style, box.Style) ? box.Hints : StackingContextResolver.Resolve(box, style);
-        if (hints != LayerHint.None || zIndex is not null)
+        if (hints != LayerHint.None || zIndex is not null
+            || (BoxTransform.HidesBackface(style) && BoxTransform.ThreeDContextParent(box, TransformInputs.LayoutStyles) is not null))
         {
             return true;
         }

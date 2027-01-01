@@ -175,33 +175,151 @@ public sealed class Document : Node
     }
 
     private readonly List<Element> _topLayer = [];
+    private readonly HashSet<Element> _pendingTopLayerRemovals = new(ReferenceEqualityComparer.Instance);
+    private TopLayerView? _topLayerView;
+    private bool _topLayerRenderingChanged;
 
     /// <summary>[CSS Position 4] The top layer: modal dialogs, open popovers and fullscreen elements render above the rest
-    /// of the document, in the order they entered it.</summary>
-    public IReadOnlyList<Element> TopLayer => _topLayer;
+    /// of the document, in the order they entered it. An element whose computed overlay is none is pending removal
+    /// and is not rendered in the top layer.</summary>
+    public IReadOnlyList<Element> TopLayer => _topLayerView ??= new TopLayerView(this);
+
+    internal bool ContainsTopLayer(Element element) => _topLayer.Contains(element);
+
+    internal bool IsPendingTopLayerRemoval(Element element) => _pendingTopLayerRemovals.Contains(element);
 
     /// <summary>Adds <paramref name="element"/> to the end of the top layer, moving it there if it is already in
     /// it.</summary>
     internal void AddToTopLayer(Element element)
     {
         _topLayer.Remove(element);
+        _pendingTopLayerRemovals.Remove(element);
+        // Before the next style pass, fullscreen must see the new entry even
+        // if its previous style outside the top layer had overlay: none.
+        element.SetRenderedInTopLayer(true);
         _topLayer.Add(element);
         TopLayerChanged();
     }
 
+    /// <summary>CSS Position 4 §3.3: removes the element's UA overlay: auto rule and marks it pending
+    /// removal. The top layer view stops rendering it once its computed overlay becomes none.</summary>
     internal void RemoveFromTopLayer(Element element)
     {
+        if (!element.RenderedInTopLayer || !element.IsConnected)
+        {
+            RemoveFromTopLayerImmediately(element);
+            return;
+        }
+
+        if (!_topLayer.Contains(element) || !_pendingTopLayerRemovals.Add(element))
+        {
+            return;
+        }
+
+        TopLayerChanged();
+    }
+
+    internal void RemoveFromTopLayerImmediately(Element element)
+    {
+        _pendingTopLayerRemovals.Remove(element);
         if (_topLayer.Remove(element))
         {
             TopLayerChanged();
         }
     }
 
+    internal void NoteTopLayerRenderingChanged(Element element)
+    {
+        if (!_topLayer.Contains(element))
+        {
+            return;
+        }
+
+        if (!element.RenderedInTopLayer && _pendingTopLayerRemovals.Remove(element))
+        {
+            _topLayer.Remove(element);
+        }
+
+        _topLayerRenderingChanged = true;
+        TopLayerChanged();
+    }
+
+    internal bool ConsumeTopLayerRenderingChanged()
+    {
+        var changed = _topLayerRenderingChanged;
+        _topLayerRenderingChanged = false;
+        return changed;
+    }
+
+    internal void InvalidateTopLayerRendering() => TopLayerChanged();
+
     private void TopLayerChanged()
     {
         BumpMutationVersion();
         BumpLayoutInvalidationVersion();
         RecordLayoutMutation(this, LayoutChangeKind.TopLayerChanged);
+    }
+
+    private sealed class TopLayerView(Document document) : IReadOnlyList<Element>
+    {
+        public int Count
+        {
+            get
+            {
+                var count = 0;
+                foreach (var element in document._topLayer)
+                {
+                    if (element.RenderedInTopLayer)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+
+        public Element this[int index]
+        {
+            get
+            {
+                if (index < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+
+                foreach (var element in document._topLayer)
+                {
+                    if (element.RenderedInTopLayer && index-- == 0)
+                    {
+                        return element;
+                    }
+                }
+
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+
+        public IEnumerator<Element> GetEnumerator()
+        {
+            // Composing a pending entry can remove it during box construction.
+            var index = 0;
+            while (index < document._topLayer.Count)
+            {
+                var element = document._topLayer[index];
+                if (element.RenderedInTopLayer)
+                {
+                    yield return element;
+                }
+
+                if (index < document._topLayer.Count && document._topLayer[index] == element)
+                {
+                    index++;
+                }
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     // ---- Per-frame layout-mutation batch (incremental layout) ----------------

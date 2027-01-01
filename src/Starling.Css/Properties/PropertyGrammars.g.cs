@@ -304,6 +304,7 @@ internal static class PropertyGrammars
         ["overflow-wrap"] = "normal | break-word | anywhere",
         ["overflow-x"] = "visible | hidden | clip | scroll | auto",
         ["overflow-y"] = "visible | hidden | clip | scroll | auto",
+        ["overlay"] = "none | auto",
         ["overscroll-behavior"] = "[ contain | none | auto | chain ]{1,2}",
         ["overscroll-behavior-block"] = "contain | none | auto | chain",
         ["overscroll-behavior-inline"] = "contain | none | auto | chain",

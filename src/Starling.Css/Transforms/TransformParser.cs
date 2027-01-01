@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Starling.Css.Cssom;
+using Starling.Css.Parser;
 using Starling.Css.Properties;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
 namespace Starling.Css.Transforms;
@@ -40,7 +43,7 @@ public static class TransformParser
             PropertyId.Translate => IsNone(value) || TryParseTranslate(value, out _),
             PropertyId.Scale => IsNone(value) || TryParseScale(value, out _),
             PropertyId.Rotate => IsNone(value) || TryParseRotate(value, out _),
-            PropertyId.Perspective => IsNone(value) || TryLength(value, out var depth) && depth.Value >= 0,
+            PropertyId.Perspective => IsNone(value) || TryLength(value, out _),
             PropertyId.TransformStyle => value is CssKeyword { Name: "flat" or "preserve-3d" },
             PropertyId.BackfaceVisibility => value is CssKeyword { Name: "visible" or "hidden" },
             PropertyId.TransformBox => value is CssKeyword { Name: "content-box" or "border-box" or "fill-box" or "stroke-box" or "view-box" },
@@ -566,4 +569,605 @@ public static class TransformParser
 
         return TryAngle(value, out result);
     }
+
+    /// <summary>
+    /// The specified-value form of a transform property, or null when
+    /// <paramref name="property"/> has no canonical transform spelling here.
+    /// </summary>
+    internal static string? CanonicalizeSpecified(string property, string text)
+    {
+        return property switch
+        {
+            "transform" => CanonicalizeTransformList(text, legacy: false),
+            "-webkit-transform" => CanonicalizeTransformList(text, legacy: true),
+            "translate" => CanonicalizeTranslate(text),
+            "scale" => CanonicalizeScale(text),
+            "rotate" => CanonicalizeRotate(text),
+            "transform-origin" or "-webkit-transform-origin" => CanonicalizeOrigin(text, perspective: false),
+            "perspective-origin" or "-webkit-perspective-origin" => CanonicalizeOrigin(text, perspective: true),
+            "-webkit-perspective" => CanonicalizeWebkitPerspective(text),
+            _ => null,
+        };
+    }
+
+    private static string? CanonicalizeTransformList(string text, bool legacy)
+    {
+        var top = TopLevel(text);
+        if (top.Count == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string>(top.Count);
+        foreach (var component in top)
+        {
+            if (component is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } })
+            {
+                if (ident.Equals("none", StringComparison.OrdinalIgnoreCase) && top.Count == 1)
+                {
+                    return "none";
+                }
+
+                return null;
+            }
+
+            if (component is not CssFunction function)
+            {
+                return null;
+            }
+
+            var name = function.Name.ToLowerInvariant();
+            var displayName = name.StartsWith("translate", StringComparison.Ordinal) ? function.Name : name;
+            var arguments = SplitArguments(function.Values);
+            var converted = new string[arguments.Count];
+            for (var i = 0; i < arguments.Count; i++)
+            {
+                var argument = arguments[i];
+                var argumentText = TextOf(argument);
+                if (argument.Count == 1 && argument[0] is CssTokenValue { Token: var token })
+                {
+                    if (IsScaleFunction(name) && token.Type == CssTokenType.Percentage)
+                    {
+                        argumentText = CssValueSerializer.SerializeNumber(token.Number / 100);
+                    }
+                    else if (IsAngleFunction(name, i, arguments.Count) && token.Type == CssTokenType.Number && token.Number == 0)
+                    {
+                        argumentText = "0deg";
+                    }
+                    else if (legacy && name == "perspective" && token.Type == CssTokenType.Number && token.Number >= 0)
+                    {
+                        argumentText = CssNumber.WithUnit(token.Number, "px");
+                    }
+                }
+
+                converted[i] = argumentText;
+            }
+
+            parts.Add(displayName + "(" + string.Join(", ", converted) + ")");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    private static bool IsScaleFunction(string name)
+        => name is "scale" or "scalex" or "scaley" or "scalez" or "scale3d";
+
+    private static bool IsAngleFunction(string name, int index, int count)
+    {
+        if (name == "rotate3d")
+        {
+            return index == count - 1;
+        }
+
+        return name is "rotate" or "rotatex" or "rotatey" or "rotatez" or "skew" or "skewx" or "skewy";
+    }
+
+    private static string? CanonicalizeTranslate(string text)
+    {
+        var top = TopLevel(text);
+        if (top.Count is < 1 or > 3)
+        {
+            return null;
+        }
+
+        if (top.Count == 1)
+        {
+            if (top[0] is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } && ident.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return "none";
+            }
+        }
+
+        var parts = new List<(string Text, bool ZeroLength)>(top.Count);
+        foreach (var component in top)
+        {
+            if (component is CssTokenValue { Token: var token })
+            {
+                if (token.Type == CssTokenType.Number)
+                {
+                    if (token.Number != 0)
+                    {
+                        return null;
+                    }
+
+                    parts.Add(("0px", true));
+                    continue;
+                }
+
+                if (token.Type == CssTokenType.Dimension)
+                {
+                    parts.Add((CssomText.Verbatim([component]), token.Number == 0));
+                    continue;
+                }
+
+                if (token.Type == CssTokenType.Percentage)
+                {
+                    parts.Add((CssomText.Verbatim([component]), false));
+                    continue;
+                }
+
+                return null;
+            }
+
+            parts.Add((CssomText.Verbatim([component]), false));
+        }
+
+        if (parts.Count == 3 && parts[2].ZeroLength)
+        {
+            parts.RemoveAt(2);
+        }
+
+        if (parts.Count == 2 && parts[1].ZeroLength)
+        {
+            parts.RemoveAt(1);
+        }
+
+        var result = new string[parts.Count];
+        for (var i = 0; i < parts.Count; i++)
+        {
+            result[i] = parts[i].Text;
+        }
+
+        return string.Join(" ", result);
+    }
+
+    private static string? CanonicalizeScale(string text)
+    {
+        var top = TopLevel(text);
+        if (top.Count is < 1 or > 3)
+        {
+            return null;
+        }
+
+        if (top.Count == 1)
+        {
+            if (top[0] is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } } && ident.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return "none";
+            }
+        }
+
+        var parts = new List<(string Text, bool Literal)>(top.Count);
+        foreach (var component in top)
+        {
+            if (component is CssTokenValue { Token: var token })
+            {
+                if (token.Type == CssTokenType.Percentage)
+                {
+                    parts.Add((CssValueSerializer.SerializeNumber(token.Number / 100), true));
+                    continue;
+                }
+
+                if (token.Type == CssTokenType.Number)
+                {
+                    parts.Add((CssValueSerializer.SerializeNumber(token.Number), true));
+                    continue;
+                }
+
+                return null;
+            }
+
+            if (component is CssFunction)
+            {
+                parts.Add((CssomText.Verbatim([component]), false));
+                continue;
+            }
+
+            return null;
+        }
+
+        if (parts.Count == 3 && parts[2].Literal && parts[2].Text == "1")
+        {
+            parts.RemoveAt(2);
+        }
+
+        if (parts.Count == 2 && parts[0].Literal && parts[1].Literal && parts[0].Text == parts[1].Text)
+        {
+            parts.RemoveAt(1);
+        }
+
+        var result = new string[parts.Count];
+        for (var i = 0; i < parts.Count; i++)
+        {
+            result[i] = parts[i].Text;
+        }
+
+        return string.Join(" ", result);
+    }
+
+    private static string? CanonicalizeRotate(string text)
+    {
+        var top = TopLevel(text);
+        if (top.Count == 0)
+        {
+            return null;
+        }
+
+        if (top.Count == 1)
+        {
+            if (top[0] is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var only } } && only.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return "none";
+            }
+
+            return CssomText.Verbatim([top[0]]);
+        }
+
+        if (top.Count == 2)
+        {
+            string? keyword = null;
+            CssComponentValue? angle = null;
+            foreach (var component in top)
+            {
+                if (component is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
+                    && ident.Length == 1 && ident.ToLowerInvariant() is "x" or "y" or "z")
+                {
+                    keyword = ident.ToLowerInvariant();
+                    continue;
+                }
+
+                if (angle is not null)
+                {
+                    return null;
+                }
+
+                angle = component;
+            }
+
+            if (keyword is null || angle is null)
+            {
+                return null;
+            }
+
+            var angleText = CssomText.Verbatim([angle]);
+            return keyword == "z" ? angleText : keyword + " " + angleText;
+        }
+
+        if (top.Count == 4)
+        {
+            Span<double> axis = stackalloc double[3];
+            var numbers = 0;
+            CssComponentValue? angle = null;
+            foreach (var component in top)
+            {
+                if (component is CssTokenValue { Token: { Type: CssTokenType.Number, Number: var number } })
+                {
+                    if (numbers == 3)
+                    {
+                        return null;
+                    }
+
+                    axis[numbers++] = number;
+                    continue;
+                }
+
+                if (angle is not null)
+                {
+                    return null;
+                }
+
+                angle = component;
+            }
+
+            if (numbers != 3 || angle is null)
+            {
+                return null;
+            }
+
+            var angleText = CssomText.Verbatim([angle]);
+            var x = axis[0];
+            var y = axis[1];
+            var z = axis[2];
+            if (x == 0 && y == 0 && z == 0)
+            {
+                return "0 0 0 " + angleText;
+            }
+
+            if (x == 0 && y == 0)
+            {
+                if (z > 0)
+                {
+                    return angleText;
+                }
+
+                return NegateAngle(angle) is { } negated ? negated : null;
+            }
+
+            if (y == 0 && z == 0)
+            {
+                if (x > 0)
+                {
+                    return "x " + angleText;
+                }
+
+                return NegateAngle(angle) is { } negatedX ? "x " + negatedX : null;
+            }
+
+            if (x == 0 && z == 0)
+            {
+                if (y > 0)
+                {
+                    return "y " + angleText;
+                }
+
+                return NegateAngle(angle) is { } negatedY ? "y " + negatedY : null;
+            }
+
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{CssValueSerializer.SerializeNumber(x)} {CssValueSerializer.SerializeNumber(y)} {CssValueSerializer.SerializeNumber(z)} {angleText}");
+        }
+
+        return null;
+    }
+
+    private static string? NegateAngle(CssComponentValue? component)
+    {
+        if (component is CssTokenValue { Token: { Type: CssTokenType.Dimension, Number: var number, Unit: var unit } })
+        {
+            return CssValueSerializer.SerializeNumber(-number) + unit;
+        }
+
+        return null;
+    }
+
+    private static string? CanonicalizeOrigin(string text, bool perspective)
+    {
+        var top = TopLevel(text);
+        if (top.Count is < 1 or > 4)
+        {
+            return null;
+        }
+
+        var parts = new List<(string Text, bool Keyword)>(top.Count);
+        foreach (var component in top)
+        {
+            if (!TryOriginPart(component, out var part))
+            {
+                return null;
+            }
+
+            parts.Add(part);
+        }
+
+        if (perspective)
+        {
+            if (parts.Count > 4 || !SplitPositionParts(parts, out var x, out var y))
+            {
+                return null;
+            }
+
+            return string.Join(" ", x) + " " + string.Join(" ", y);
+        }
+
+        string? z = null;
+        var position = parts;
+        if (parts.Count == 3)
+        {
+            z = parts[2].Text;
+            position = [parts[0], parts[1]];
+        }
+
+        if (position.Count is < 1 or > 2 || !SplitPositionParts(position, out var px, out var py))
+        {
+            return null;
+        }
+
+        var origin = string.Join(" ", px) + " " + string.Join(" ", py);
+        return z is null || z == "0px" ? origin : origin + " " + z;
+    }
+
+    private static bool TryOriginPart(CssComponentValue component, out (string Text, bool Keyword) part)
+    {
+        part = default;
+        if (component is CssTokenValue { Token: var token })
+        {
+            if (token.Type == CssTokenType.Ident)
+            {
+                part = (token.Value.ToLowerInvariant(), true);
+                return true;
+            }
+
+            if (token.Type == CssTokenType.Number)
+            {
+                if (token.Number != 0)
+                {
+                    return false;
+                }
+
+                part = ("0px", false);
+                return true;
+            }
+
+            if (token.Type is CssTokenType.Dimension or CssTokenType.Percentage)
+            {
+                part = (CssomText.Verbatim([component]), false);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (component is CssFunction)
+        {
+            part = (CssomText.Verbatim([component]), false);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool SplitPositionParts(List<(string Text, bool Keyword)> parts,
+        out List<string> x, out List<string> y)
+    {
+        x = [];
+        y = [];
+        switch (parts.Count)
+        {
+            case 1:
+                {
+                    var p0 = parts[0];
+                    if (p0.Keyword && p0.Text is "top" or "bottom")
+                    {
+                        x = ["center"];
+                        y = [p0.Text];
+                        return true;
+                    }
+
+                    if (!p0.Keyword || p0.Text is "left" or "right" or "center")
+                    {
+                        x = [p0.Text];
+                        y = ["center"];
+                        return true;
+                    }
+
+                    return false;
+                }
+
+            case 2:
+                {
+                    var a = parts[0];
+                    var b = parts[1];
+                    if ((a.Keyword && a.Text is "top" or "bottom") || (b.Keyword && b.Text is "left" or "right"))
+                    {
+                        (a, b) = (b, a);
+                    }
+
+                    var aOk = !a.Keyword || a.Text is "left" or "right" or "center";
+                    var bOk = !b.Keyword || b.Text is "top" or "bottom" or "center";
+                    if (!aOk || !bOk)
+                    {
+                        return false;
+                    }
+
+                    x = [a.Text];
+                    y = [b.Text];
+                    return true;
+                }
+
+            case 3:
+            case 4:
+                {
+                    List<string>? xs = null;
+                    List<string>? ys = null;
+                    var centers = 0;
+                    var i = 0;
+                    while (i < parts.Count)
+                    {
+                        var p = parts[i];
+                        var hasOffset = i + 1 < parts.Count && !parts[i + 1].Keyword;
+                        var axis = new List<string>(hasOffset ? 2 : 1) { p.Text };
+                        if (hasOffset)
+                        {
+                            axis.Add(parts[i + 1].Text);
+                        }
+
+                        if (!p.Keyword)
+                        {
+                            return false;
+                        }
+
+                        switch (p.Text)
+                        {
+                            case "left" or "right" when xs is null:
+                                xs = axis;
+                                break;
+                            case "top" or "bottom" when ys is null:
+                                ys = axis;
+                                break;
+                            case "center" when !hasOffset:
+                                centers++;
+                                break;
+                            default:
+                                return false;
+                        }
+
+                        i += axis.Count;
+                    }
+
+                    if (centers > 1 || (xs is null && ys is null) || (xs is not null && ys is not null && centers > 0))
+                    {
+                        return false;
+                    }
+
+                    x = xs ?? ["center"];
+                    y = ys ?? ["center"];
+                    return true;
+                }
+
+            default:
+                return false;
+        }
+    }
+
+    private static string? CanonicalizeWebkitPerspective(string text)
+    {
+        var top = TopLevel(text);
+        if (top.Count == 1 && top[0] is CssTokenValue { Token: { Type: CssTokenType.Number, Number: var number } })
+        {
+            return CssValueSerializer.SerializeNumber(number) + "px";
+        }
+
+        return null;
+    }
+
+    private static List<CssComponentValue> TopLevel(string text)
+    {
+        var result = new List<CssComponentValue>();
+        foreach (var component in new CssParser(text).ParseComponentValueList())
+        {
+            if (component is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                result.Add(component);
+            }
+        }
+
+        return result;
+    }
+
+    private static List<List<CssComponentValue>> SplitArguments(IReadOnlyList<CssComponentValue> values)
+    {
+        var result = new List<List<CssComponentValue>>();
+        var current = new List<CssComponentValue>();
+        foreach (var value in values)
+        {
+            if (value is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            if (value is CssTokenValue { Token.Type: CssTokenType.Comma })
+            {
+                result.Add(current);
+                current = [];
+                continue;
+            }
+
+            current.Add(value);
+        }
+
+        result.Add(current);
+        return result;
+    }
+
+    private static string TextOf(IReadOnlyList<CssComponentValue> components) => CssomText.Verbatim(components).Trim();
 }

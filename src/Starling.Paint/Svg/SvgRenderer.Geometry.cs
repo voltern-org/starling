@@ -42,7 +42,7 @@ internal static partial class SvgRenderer
         var units = clip.BoundingBoxUnits
             ? Matrix3x2.CreateScale(objectBox.Width, objectBox.Height) * Matrix3x2.CreateTranslation(objectBox.X, objectBox.Y)
             : Matrix3x2.Identity;
-        var clipTransform = LocalTransform(clip, viewport) * units * transform;
+        var clipTransform = LocalTransform(clip, viewport, style: null) * units * transform;
         var inheritedEvenOdd = clip.ClipEvenOdd ?? false;
 
         var parts = new List<ClipShape>();
@@ -101,7 +101,7 @@ internal static partial class SvgRenderer
             return null;
         }
 
-        var local = LocalTransform(child, viewport) * transform;
+        var local = LocalTransform(child, viewport, style: null) * transform;
         var evenOdd = child.ClipEvenOdd ?? inheritedEvenOdd;
         switch (child)
         {
@@ -175,7 +175,7 @@ internal static partial class SvgRenderer
         for (var i = chain.Count - 1; i >= 0; i--)
         {
             var element = chain[i];
-            transform = LocalTransform(element, viewport) * transform;
+            transform = LocalTransform(element, viewport, style: null) * transform;
             if (i > 0 && element is SvgNode.Viewport nested)
             {
                 transform = NestedViewport(nested, viewport) * transform;
@@ -228,7 +228,7 @@ internal static partial class SvgRenderer
 
         var viewport = query.Viewport;
         var point = query.Point;
-        var transform = LocalTransform(node, viewport) * parentTransform;
+        var transform = LocalTransform(node, viewport, style) * parentTransform;
 
         // CSS Masking 1 §5.1: outside its clip path nothing in the element is hit.
         if (node.ClipPathRef is { } clipId && query.Refs.ElementById(clipId) is SvgNode.ClipPath clip)
@@ -455,7 +455,7 @@ internal static partial class SvgRenderer
             }
         }
 
-        var extent = Mapped(local, LocalTransform(node, viewport));
+        var extent = Mapped(local, LocalTransform(node, viewport, style));
         node.HitExtent = (style, viewport, extent);
         return extent;
 

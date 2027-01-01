@@ -694,7 +694,9 @@ public sealed class AnimationCompositor
         if (customFrame is null && !_animations.Document.HasAnimations(element) && !_transitions.HasActiveTransition(element))
         {
             // A style composed while an animation ran no longer acts as if will-change named its properties.
-            return baseStyle.WithAnimatedWillChange(null, baseStyle.NameScopes);
+            var staticFrame = baseStyle.WithAnimatedWillChange(null, baseStyle.NameScopes);
+            ObserveOverlay(element, staticFrame);
+            return staticFrame;
         }
 
         // A frame samples every animated element, so the working state is
@@ -703,7 +705,9 @@ public sealed class AnimationCompositor
         _scratch = null;
         try
         {
-            return Overlay(element, baseStyle, parentFrame, rootFrame, customFrame, scratch);
+            var frame = Overlay(element, baseStyle, parentFrame, rootFrame, customFrame, scratch);
+            ObserveOverlay(element, frame);
+            return frame;
         }
         finally
         {
@@ -712,6 +716,11 @@ public sealed class AnimationCompositor
             _scratch = scratch;
         }
     }
+
+    // CSS Position 4 §3.3: an element in the top layer renders there only while
+    // its computed overlay is auto.
+    private static void ObserveOverlay(Element element, ComputedStyle style)
+        => element.SetRenderedInTopLayer(style.Get(PropertyId.Overlay) is CssKeyword { Name: "auto" });
 
     private OverlayScratch? _scratch = new();
 
@@ -814,7 +823,9 @@ public sealed class AnimationCompositor
         // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var key in animated)
         {
-            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.FontSizeAdjust or PropertyId.LineHeight or PropertyId.InterpolateSize)
+            // CSS Position 4 §3.4: overlay is set only by the user agent, so
+            // author animations lose to its UA !important declarations.
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.FontSizeAdjust or PropertyId.LineHeight or PropertyId.InterpolateSize or PropertyId.Overlay)
             {
                 continue;
             }
@@ -1318,6 +1329,7 @@ public sealed class AnimationCompositor
         var directions = AsList(style.Get(PropertyId.AnimationDirection));
         var fills = AsList(style.Get(PropertyId.AnimationFillMode));
         var playStates = AsList(style.Get(PropertyId.AnimationPlayState));
+        var compositions = AsList(style.Get(PropertyId.AnimationComposition));
 
         var result = new List<AnimationDeclaration>(names.Count);
         var scope = style.NameScopes?.Animation;
@@ -1339,7 +1351,17 @@ public sealed class AnimationCompositor
                 IterationCount(Pick(iterations, i)),
                 Direction(Pick(directions, i)),
                 FillMode(Pick(fills, i)),
-                PlayState(Pick(playStates, i))) { QuotedName = names[i] is CssString, NameScope = scope });
+                PlayState(Pick(playStates, i)))
+            {
+                QuotedName = names[i] is CssString,
+                NameScope = scope,
+                Composition = Pick(compositions, i) switch
+                {
+                    CssKeyword { Name: "add" } => WebAnimations.CompositeOperation.Add,
+                    CssKeyword { Name: "accumulate" } => WebAnimations.CompositeOperation.Accumulate,
+                    _ => WebAnimations.CompositeOperation.Replace,
+                },
+            });
         }
         return result;
     }

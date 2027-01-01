@@ -110,7 +110,7 @@ public sealed class ScrollStateStore
 
     private struct StickyEntry
     {
-        public StickyConstraints C;
+        public StickyPlacement C;
         public int Generation;      // last layout pass that recorded this entry
     }
 
@@ -167,7 +167,7 @@ public sealed class ScrollStateStore
     {
         if (_sticky.TryGetValue(element, out var e))
         {
-            constraints = e.C;
+            constraints = e.C.Physical;
             return true;
         }
         constraints = default;
@@ -180,8 +180,7 @@ public sealed class ScrollStateStore
     /// <see cref="StickyConstraints"/> and the bound scroller's offset, no
     /// layout. (0,0) for non-sticky elements.
     /// Shaped like <see cref="GetOffset"/> so paint/hit-test/rect paths can
-    /// pre-bind it once. Runs per sticky box per scroll tick: two dictionary
-    /// reads plus branches, nothing allocated.
+    /// pre-bind it once.
     /// </summary>
     public (double X, double Y) GetStickyShift(Element element)
     {
@@ -191,66 +190,114 @@ public sealed class ScrollStateStore
         }
 
         ref readonly var c = ref e.C;
-        double offX, offY, portW, portH;
-        if (c.Scroller is null)
+        if (c.StickyParent is null)
         {
-            offX = _root.X; offY = _root.Y; portW = _root.PortW; portH = _root.PortH;
-        }
-        else if (_entries.TryGetValue(c.Scroller, out var sc))
-        {
-            offX = sc.X; offY = sc.Y; portW = sc.PortW; portH = sc.PortH;
-        }
-        else
-        {
-            // The scroller's entry vanished mid-frame (it will reconcile on
-            // the next layout). Treat as unscrolled rather than guessing.
-            offX = 0; offY = 0; portW = 0; portH = 0;
+            return (AxisShift(c.X, 0, 0, horizontal: true), AxisShift(c.Y, 0, 0, horizontal: false));
         }
 
-        return (ComputeAxisShift(c.NaturalX - offX, c.Width, c.Left, c.Right, portW,
-                    c.NaturalX - c.CbX, c.CbRight - (c.NaturalX + c.Width)),
-                ComputeAxisShift(c.NaturalY - offY, c.Height, c.Top, c.Bottom, portH,
-                    c.NaturalY - c.CbY, c.CbBottom - (c.NaturalY + c.Height)));
+        // Compute each ancestor once, even when the containing block is also sticky.
+        var ancestors = new Stack<Element>();
+        for (var parent = c.StickyParent; parent is not null && _sticky.TryGetValue(parent, out var entry); parent = entry.C.StickyParent)
+        {
+            ancestors.Push(parent);
+        }
+
+        var totals = new Dictionary<Element, (double X, double Y)>(ancestors.Count, ReferenceEqualityComparer.Instance);
+        double parentX = 0, parentY = 0;
+        while (ancestors.TryPop(out var ancestor))
+        {
+            var placement = _sticky[ancestor].C;
+            var (x, y) = placement.StickyCbParent is { } cb ? totals.GetValueOrDefault(cb) : default;
+            parentX += AxisShift(placement.X, parentX, parentX - x, horizontal: true);
+            parentY += AxisShift(placement.Y, parentY, parentY - y, horizontal: false);
+            totals.Add(ancestor, (parentX, parentY));
+        }
+        var (stopX, stopY) = c.StickyCbParent is { } stop ? totals.GetValueOrDefault(stop) : default;
+        return (AxisShift(c.X, parentX, parentX - stopX, horizontal: true),
+            AxisShift(c.Y, parentY, parentY - stopY, horizontal: false));
     }
 
     /// <summary>
-    /// One axis of the sticky shift. <paramref name="position"/> is the
-    /// element's natural start edge in scrollport space (natural − offset).
-    /// The doc's formula for <c>top: T</c>: when that position falls below
-    /// <c>T</c>, shift down by the difference; mirrored for the end inset
-    /// against the scrollport extent; and the result is clamped so the box
-    /// never leaves its containing block — the available slack toward the end
-    /// is <c>containingBlock.end − natural.end</c>, toward the start
-    /// <c>natural.start − containingBlock.start</c>. When both insets are set
-    /// and the scrollport is too small to honor both, the start inset is
-    /// applied last and wins — the CSS over-constrained precedence
-    /// (top/left beat bottom/right).
+    /// One axis of the sticky shift in its logical direction. <paramref name="ancestorShift"/>
+    /// is the physical shift accumulated by sticky ancestors and
+    /// <paramref name="fixedAncestorShift"/> the part of it from sticky
+    /// ancestors inside the containing block, which reduces the slack it
+    /// allows. The sticky view rectangle reduces its logical end inset when
+    /// the box is larger than the rectangle. The shift is clamped so the
+    /// element's position box (its margin box, with a margin compressed to the
+    /// distance from its margin edge to the containing block edge when that
+    /// distance is smaller) stays inside the containing block. When the
+    /// containing block is the scroll container itself, its scrollable
+    /// overflow area bounds it.
     /// </summary>
-    private static double ComputeAxisShift(
-        double position, double size, double? startInset, double? endInset,
-        double portExtent, double slackToStart, double slackToEnd)
+    private double AxisShift(in StickyAxisConstraints a, double ancestorShift, double fixedAncestorShift, bool horizontal)
     {
-        var target = position;
-        if (endInset is { } e && target + size > portExtent - e)
+        double offset = 0;
+        if (a.Scroller is { } scroller)
         {
-            target = portExtent - e - size;
+            if (_entries.TryGetValue(scroller, out var sc))
+            {
+                offset = horizontal ? sc.X : sc.Y;
+            }
+        }
+        else if (!a.FixedToViewport)
+        {
+            offset = horizontal ? _root.X : _root.Y;
         }
 
-        if (startInset is { } st && target < st)
+        var ancestorLogical = a.Reversed ? -ancestorShift : ancestorShift;
+        var position = a.Natural + (a.Reversed ? offset : -offset) + ancestorLogical;
+
+        var rectStart = a.StartInset ?? 0;
+        var rectEnd = a.PortExtent - (a.EndInset ?? 0);
+        if (rectEnd - rectStart < a.Size)
         {
-            target = st;
+            rectEnd = rectStart + a.Size;
         }
 
-        var shift = target - position;
-        if (shift == 0)
+        var shift = 0d;
+        if (a.StartInset is not null && position < rectStart)
         {
-            return 0;
+            shift = rectStart - position;
         }
 
-        // Containing-block clamp; a box larger than its CB has no slack.
-        var lo = -Math.Max(0, slackToStart);
-        var hi = Math.Max(0, slackToEnd);
-        return Math.Clamp(shift, lo, hi);
+        var shifted = position + shift;
+        if (a.EndInset is not null && shifted + a.Size > rectEnd)
+        {
+            shift += rectEnd - (shifted + a.Size);
+        }
+
+        double cbStart, cbEnd;
+        if (a.CbAfterScrollerOverflow && a.Scroller is { } overflowScroller && _entries.TryGetValue(overflowScroller, out var overflowEntry))
+        {
+            var port = horizontal ? overflowEntry.PortW : overflowEntry.PortH;
+            var range = horizontal ? overflowEntry.RangeX : overflowEntry.RangeY;
+            var physicalStart = range.Min - a.ScrollerPaddingStart;
+            var physicalEnd = port + range.Max - a.ScrollerPaddingStart - a.ScrollerPaddingEnd;
+            if (a.Reversed)
+            {
+                cbStart = a.PortExtent - physicalEnd;
+                cbEnd = a.PortExtent - physicalStart;
+            }
+            else
+            {
+                cbStart = physicalStart;
+                cbEnd = physicalEnd;
+            }
+        }
+        else
+        {
+            cbStart = a.CbStart;
+            cbEnd = a.CbEnd;
+        }
+
+        var fixedLogical = a.Reversed ? -fixedAncestorShift : fixedAncestorShift;
+        var usedStart = Math.Min(a.MarginStart, Math.Abs(a.Natural - a.MarginStart - cbStart));
+        var usedEnd = Math.Min(a.MarginEnd, Math.Abs(a.Natural + a.Size + a.MarginEnd - cbEnd));
+        var slackToStart = a.Natural + fixedLogical - cbStart - usedStart;
+        var slackToEnd = cbEnd - (a.Natural + fixedLogical + a.Size) - usedEnd;
+        shift = Math.Clamp(shift, -Math.Max(0, slackToStart), Math.Max(0, slackToEnd));
+        return a.Reversed ? -shift : shift;
     }
 
     /// <summary>True when any entry (or the root) owes a scroll event.</summary>
@@ -522,7 +569,7 @@ public sealed class ScrollStateStore
     /// the position pass, which walks the full tree every pass (full and
     /// incremental alike), so every live sticky element re-records each pass
     /// and stale entries are swept by generation in the reconcile steps.</summary>
-    internal void RecordSticky(Element element, in StickyConstraints constraints)
+    internal void RecordSticky(Element element, in StickyPlacement constraints)
     {
         _sticky[element] = new StickyEntry { C = constraints, Generation = _generation };
     }

@@ -142,6 +142,21 @@ public static partial class Interpolator
             return CombineTextShadows(startShadow, endShadow, progress) ?? Discrete(from, to, progress);
         }
 
+        if (property == PropertyId.Overlay)
+        {
+            return InterpolateOverlay(from, to, progress);
+        }
+
+        if (TryInterpolateIndividualProperty(property, from, to, progress, out var individual))
+        {
+            return individual;
+        }
+
+        if (property == PropertyId.Transform)
+        {
+            return TransformInterpolation.InterpolateTransform(from, to, progress) ?? Discrete(from, to, progress);
+        }
+
         if (progress == 0)
         {
             return from;
@@ -165,11 +180,6 @@ public static partial class Interpolator
             {
                 return progress < 1 ? from : to;
             }
-        }
-
-        if (InterpolateTransformProperty(property, from, to, progress, out var transformed))
-        {
-            return transformed;
         }
 
         if (property == PropertyId.BackgroundImage)
@@ -267,9 +277,10 @@ public static partial class Interpolator
             PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
             PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
             _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
-            PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
+            PropertyId.Translate => AddTranslateValue(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: false),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            PropertyId.TransformOrigin or PropertyId.PerspectiveOrigin => AddOriginValue(property, underlying, value),
             _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
             _ when IsDimension(property) => CombineDimension(underlying, value, null, SignedDimension(property)),
             _ => Sum(underlying, value),
@@ -300,34 +311,15 @@ public static partial class Interpolator
             PropertyId.GridTemplateColumns or PropertyId.GridTemplateRows => InterpolateGridTracks(underlying, value, null),
             PropertyId.LetterSpacing or PropertyId.WordSpacing => CombineSpacing(underlying, value, null),
             _ when IsIntrinsicSize(property) => CombineIntrinsicSize(underlying, value, null),
-            PropertyId.Translate => TransformInterpolation.AddTranslate(underlying, value),
+            PropertyId.Translate => AddTranslateValue(underlying, value),
             PropertyId.Scale => TransformInterpolation.CombineScale(underlying, value, accumulate: true),
             PropertyId.Rotate => TransformInterpolation.AddRotate(underlying, value),
+            PropertyId.TransformOrigin or PropertyId.PerspectiveOrigin => AddOriginValue(property, underlying, value),
             _ when IsSize(property) && (underlying is CssCalcSize || value is CssCalcSize) => CombineSizes(underlying, value, null),
             _ when IsDimension(property) => CombineDimension(underlying, value, null, SignedDimension(property)),
             _ => Sum(underlying, value),
         };
         return combined ?? value;
-    }
-
-    private static bool InterpolateTransformProperty(PropertyId property, CssValue from, CssValue to, double progress, out CssValue result)
-    {
-        var blended = property switch
-        {
-            PropertyId.Transform => TransformInterpolation.InterpolateTransform(from, to, progress),
-            PropertyId.Translate => TransformInterpolation.InterpolateTranslate(from, to, progress),
-            PropertyId.Scale => TransformInterpolation.InterpolateScale(from, to, progress),
-            PropertyId.Rotate => TransformInterpolation.InterpolateRotate(from, to, progress),
-            _ => null,
-        };
-        if (property is PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate)
-        {
-            result = blended ?? Discrete(from, to, progress);
-            return true;
-        }
-
-        result = from;
-        return false;
     }
 
     private static bool IsDimensionPair(PropertyId property) => property is PropertyId.BorderSpacing or PropertyId.TextDecorationInset
@@ -409,7 +401,7 @@ public static partial class Interpolator
             or PropertyId.ColumnRuleColor or PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor => true,
         PropertyId.LineHeight or PropertyId.LetterSpacing or PropertyId.WordSpacing => true,
         PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => true,
-        PropertyId.Perspective => true,
+        PropertyId.Perspective or PropertyId.TransformOrigin or PropertyId.PerspectiveOrigin => true,
         PropertyId.BoxShadow or PropertyId.TextShadow or PropertyId.Filter or PropertyId.BackdropFilter => true,
         PropertyId.BackgroundImage => true,
         _ when IsBackgroundList(property) => true,
@@ -457,6 +449,28 @@ public static partial class Interpolator
 
     private static CssValue Discrete(CssValue from, CssValue to, double progress)
         => progress < 0.5 ? from : to;
+
+    // CSS Position 4 §3.4: with an auto endpoint, progress in (0, 1) stays
+    // auto and other progress values take the closer endpoint.
+    private static CssValue InterpolateOverlay(CssValue from, CssValue to, double progress)
+    {
+        if (from is not CssKeyword { Name: "auto" } && to is not CssKeyword { Name: "auto" })
+        {
+            return Discrete(from, to, progress);
+        }
+
+        if (progress <= 0)
+        {
+            return from;
+        }
+
+        if (progress >= 1)
+        {
+            return to;
+        }
+
+        return new CssKeyword("auto");
+    }
 
     // ---- background-image gradients (CSS Images 3 §3.4.1) ------------------
 

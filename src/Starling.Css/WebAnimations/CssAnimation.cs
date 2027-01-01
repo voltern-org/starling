@@ -164,6 +164,7 @@ internal sealed class CssAnimationEffect : KeyframeEffect
     {
         _lookup = lookup;
         _declaration = declaration;
+        Composite = declaration.Composition;
     }
 
     public bool HasKeyframes => _scriptKeyframes || _lookup(_declaration) is not null;
@@ -212,6 +213,11 @@ internal sealed class CssAnimationEffect : KeyframeEffect
         if (_declaration.Equals(declaration) && timing.Equals(Timing))
         {
             return;
+        }
+
+        if (_declaration.Composition != declaration.Composition)
+        {
+            Composite = declaration.Composition;
         }
 
         _declaration = declaration;

@@ -47,7 +47,8 @@ public static class CssValueSerializer
             return Animations.TimingFunction.SpecifiedText(canonical);
         }
         if (canonical == "0" && property is "x" or "y" or "cx" or "cy" or "r" or "rx" or "ry" or "fit-tolerance"
-            or "letter-spacing" or "word-spacing")
+            or "letter-spacing" or "word-spacing"
+            or "inset-inline-start" or "inset-inline-end" or "inset-block-start" or "inset-block-end")
         {
             return "0px";
         }

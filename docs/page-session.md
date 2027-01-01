@@ -82,6 +82,14 @@ Use `await frame.ExportAsync(cancellationToken)` for an independent, writable `R
 
 `RenderOptions`, `ResizeAsync` and `PageState.Viewport` use `Starling.Engine.ViewportSize`, with integer width and height in CSS pixels. Replace `SixLabors.ImageSharp.Size` with `ViewportSize` in existing callers. The page-session API does not expose ImageSharp types; the renderer still uses ImageSharp internally.
 
+### Positioned elements
+
+Sticky boxes track the nearest scroll container on each axis. A clipped axis does not scroll. When a script scrolls to a sticky box, Starling uses its shifted position. See [CSS Positioned Layout Level 3, §3.4.1](https://www.w3.org/TR/css-position-3/#stickypos-scroll).
+
+Dialogs and popovers can stay in the top layer during an exit transition. Name `overlay` in `transition-property` and use `transition-behavior: allow-discrete`. The value `all` excludes `overlay`.
+
+An image load can change layout without a change to the document tree. Geometry reads in the load handler use the new image size.
+
 ### Fonts
 
 Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 matcher.
@@ -97,6 +105,7 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - In a right-to-left paragraph, layout places the words on each text-only line in visual order. Latin words within an Arabic sentence retain their left-to-right order.
 - A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
 - With an explicit CSS line height, the text baseline depends on the font’s ascent and descent. The font’s line gap contributes to `line-height: normal`.
+- If ascent and descent total one em and the line gap is zero, layout keeps the fractional baseline until paint.
 - CPU paint aligns the horizontal origins of upright glyphs to device pixels, including after translation. Layout retains fractional text advances.
 - Synthetic bold adds 1/31 em to each glyph's advance, in layout and in paint. Starling does not synthesize small caps.
 - A live page starts font downloads when layout needs the face. This includes text and rules that script adds later. `document.fonts.ready` waits for requested faces. Closing the page cancels the fetches. A one-shot render waits for the faces it needs before painting.
@@ -816,7 +825,9 @@ Wrapping columns share the tallest column’s height, subject to height limits. 
 
 `flex-wrap: balance` minimizes squared unused space across lines before flex growth or shrinkage. `flex-line-count` sets a minimum number of lines for balanced containers. These properties follow the CSS Flexbox Level 2 editor’s draft.
 
-Compatible `calc-size()` values interpolate their calculations against a common basis. The inherited `interpolate-size: allow-keywords` lets a length or percentage interpolate with a sizing keyword. The default is `numeric-only`. Individual keyframes support `animation-composition`.
+Compatible `calc-size()` values interpolate their calculations against a common basis. The inherited `interpolate-size: allow-keywords` lets a length or percentage interpolate with a sizing keyword. The default is `numeric-only`.
+
+`animation-composition` sets how each CSS animation combines with the value below it. A keyframe can override that choice. Transform lists interpolate from `none` through matching identity functions. On SVG elements, `transform-box` sets the reference box for percentage translations and transform origins.
 
 Script reads use the document's animation time, even between host frames. When only paint changes, Starling can reuse the layout during load and on a live page. Client rectangles, hit tests, scroll bounds and intersection observers follow the current transform. Starling checks layout again if an animation changes a containing block or targets a layout property, a custom property or a pseudo-element. Seeking or canceling an animation also invalidates the layout.
 
@@ -824,7 +835,7 @@ Use `anchor-name` to name a box. `anchor-scope` limits where that name is visibl
 
 Starling parses and computes the following properties without applying them to layout or paint.
 
-`animation-composition`, `animation-range-start`, `animation-range-end`, `animation-timeline`, `baseline-source`, `mask-clip`, `mask-composite`, `mask-origin`, `overflow-clip-margin`, `scroll-behavior`, the `scroll-margin-*` and `scroll-padding-*` longhands, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-*`, `scrollbar-gutter`, `shape-image-threshold`, `timeline-scope` and `view-timeline-*`.
+`animation-range-start`, `animation-range-end`, `animation-timeline`, `baseline-source`, `mask-clip`, `mask-composite`, `mask-origin`, `overflow-clip-margin`, `scroll-behavior`, the `scroll-margin-*` and `scroll-padding-*` longhands, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-*`, `scrollbar-gutter`, `shape-image-threshold`, `timeline-scope` and `view-timeline-*`.
 
 A declaration block answers script from its longhands. `getPropertyValue` of a shorthand returns a value only when the block holds every longhand of the shorthand with the same priority and the shorthand can express them. `all` sets every property except `direction` and `unicode-bidi`. `cssText` writes longhands as the shorthand that expresses them, the shorthand with the most longhands first. `removeProperty` of a longhand leaves the other longhands of its shorthand. `page-break-before`, `page-break-after` and `page-break-inside` are legacy shorthands of the `break-` properties. `grid` sets the `grid-template-` properties and resets `grid-auto-flow`, `grid-auto-rows` and `grid-auto-columns`; its `auto-flow` forms set one axis of the explicit grid and the automatic flow of the other. `setProperty` ignores a value that has a semicolon or `!important` outside a block, and it ends a function or block that the value leaves open. A script edit of an element's inline style sets the `style` attribute to `style.cssText`, and the element keeps the edited declarations: the cascade reads them, not the attribute text, until the attribute gets a different value. An edit that leaves no declaration sets the attribute to the empty string and keeps it on the element. A box or pair shorthand serializes without a component that repeats, `flex` serializes its three longhands and keeps the text of a math function, and `setProperty` moves a declaration after a later one of the same logical property group with the other mapping. When the value of one longhand has no text that parses back to it, an edit that splits its shorthand leaves the shorthand whole.
 

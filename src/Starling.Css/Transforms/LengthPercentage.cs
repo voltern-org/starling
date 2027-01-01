@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using System.Text;
 using Starling.Css.Values;
 
 namespace Starling.Css.Transforms;
@@ -98,6 +99,11 @@ public abstract record LengthPercentage
 
         public override bool IsZero => false;
 
-        public override string ToString() => Calc.ToString();
+        public override string ToString()
+        {
+            var text = new StringBuilder();
+            Cssom.CalculationText.AppendCalculation(text, Calc.Expression);
+            return text.ToString();
+        }
     }
 }

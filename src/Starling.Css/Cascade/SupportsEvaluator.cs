@@ -215,6 +215,11 @@ public static class SupportsEvaluator
             return false;
         }
 
+        if (fn.Name.Equals("named-feature", StringComparison.OrdinalIgnoreCase))
+        {
+            return token.Value.Equals("single-axis-scroll-container", StringComparison.OrdinalIgnoreCase);
+        }
+
         return fn.Name.Equals("font-tech", StringComparison.OrdinalIgnoreCase)
             ? FontSourceKeywords.Technologies.TryGetValue(token.Value, out var tech) && FontSourceSupport.IsSupportedTechnology(tech)
             : fn.Name.Equals("font-format", StringComparison.OrdinalIgnoreCase)

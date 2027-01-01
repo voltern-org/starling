@@ -22,11 +22,19 @@ internal static partial class DialogBindings
     private static partial JsValue HTMLDialogElementShow(JsRealm realm, Element self, JsObject wrapper) =>
         Run(realm, () => HtmlDialog.Show(self));
 
-    private static partial JsValue HTMLDialogElementShowModal(JsRealm realm, Element self, JsObject wrapper) =>
-        Run(realm, () => HtmlDialog.ShowModal(self));
+    private static partial JsValue HTMLDialogElementShowModal(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var result = Run(realm, () => HtmlDialog.ShowModal(self));
+        PopoverBindings.FlushTopLayerStyle(realm, self);
+        return result;
+    }
 
-    private static partial JsValue HTMLDialogElementClose(JsRealm realm, Element self, JsObject wrapper, string? @returnValue) =>
-        Run(realm, () => HtmlDialog.Close(self, @returnValue));
+    private static partial JsValue HTMLDialogElementClose(JsRealm realm, Element self, JsObject wrapper, string? @returnValue)
+    {
+        var result = Run(realm, () => HtmlDialog.Close(self, @returnValue));
+        PopoverBindings.FlushTopLayerStyle(realm, self);
+        return result;
+    }
 
     private static partial JsValue HTMLDialogElementRequestClose(JsRealm realm, Element self, JsObject wrapper, string? @returnValue) =>
         Run(realm, () => HtmlDialog.RequestClose(self, @returnValue));

@@ -24,19 +24,59 @@ internal sealed partial class PositionLayout
     private (StaticAxis X, StaticAxis Y) StaticPosition(Box.Box box, PositionedProps props, Rect cb,
         double parentX, double parentY, ComputedStyle? initialStyle)
     {
-        var x = StaticAxis.AtEdge(parentX + box.StaticX, box.StaticFromRight, cb.X, cb.Width);
-        var y = StaticAxis.AtEdge(parentY + box.StaticY, box.StaticFromBottom, cb.Y, cb.Height);
         var autoX = !props.Left.Resolve(cb.Width).HasValue && !props.Right.Resolve(cb.Width).HasValue;
         var autoY = !props.Top.Resolve(cb.Height).HasValue && !props.Bottom.Resolve(cb.Height).HasValue;
         if ((!autoX && !autoY) || box.Parent is not { } parent || box.Style is not { } style)
         {
-            return (x, y);
+            return (StaticAxis.AtEdge(parentX + box.StaticX, box.StaticFromRight, cb.X, cb.Width),
+                StaticAxis.AtEdge(parentY + box.StaticY, box.StaticFromBottom, cb.Y, cb.Height));
         }
 
         var topLayer = box.InTopLayer;
         var parentStyle = topLayer ? initialStyle : parent.Style;
         var mode = ModeOf(parentStyle);
         var horizontal = mode is WritingMode.HorizontalTb;
+        var inlineLevel = BlockLayout.IsInlineLevelOutOfFlow(box);
+        var (staticX, staticY) = (box.StaticX, box.StaticY);
+        var blockReversed = !horizontal && mode is WritingMode.VerticalRl or WritingMode.SidewaysRl;
+        if (!inlineLevel && parent is InlineBox && box.StaticLineSize > 0
+            && style.Get(PropertyId.AlignSelf) is CssKeyword { Name: "auto" or "normal" }
+            && IsReversed(parent.Style) != IsReversed(InlineFormattingRoot(parent).Style)
+            && HasPrecedingContentOnLine(InlineFormattingRoot(parent), box, !horizontal, blockReversed,
+                horizontal ? staticY : staticX))
+        {
+            // A block-level hypothetical box after text starts on the next
+            // line even when its inline parent has the opposite direction.
+            if (horizontal)
+            {
+                staticY += box.StaticLineSize;
+            }
+            else if (blockReversed)
+            {
+                staticX -= box.StaticLineSize;
+            }
+            else
+            {
+                staticX += box.StaticLineSize;
+            }
+        }
+        var fromRight = box.StaticFromRight;
+        var fromBottom = box.StaticFromBottom;
+        if (inlineLevel && parent is InlineBox)
+        {
+            // The inline pass records the visual start of the hypothetical
+            // box, so that coordinate is its left or top edge, not its end.
+            if (horizontal)
+            {
+                fromRight = false;
+            }
+            else
+            {
+                fromBottom = false;
+            }
+        }
+        var x = StaticAxis.AtEdge(parentX + staticX, fromRight, cb.X, cb.Width);
+        var y = StaticAxis.AtEdge(parentY + staticY, fromBottom, cb.Y, cb.Height);
         var grid = !topLayer && parent.Kind != BoxKind.AnonymousBlock && BlockLayout.IsGridContainer(parentStyle);
         if (!topLayer && parent.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(parentStyle))
         {
@@ -105,5 +145,60 @@ internal sealed partial class PositionLayout
             };
             return new StaticAxis(anchor, fraction, Math.Max(0, available));
         }
+    }
+
+    private static bool IsReversed(ComputedStyle? style)
+        => style?.Get(PropertyId.Direction) is CssKeyword { Name: "rtl" };
+
+    private static Box.Box InlineFormattingRoot(Box.Box parent)
+    {
+        var root = parent;
+        while (root is InlineBox && root.Parent is { } next)
+        {
+            root = next;
+        }
+
+        return root;
+    }
+
+    private static bool HasPrecedingContentOnLine(Box.Box root, Box.Box target, bool vertical, bool reversed, double blockCoordinate)
+    {
+        var found = false;
+        var stack = new Stack<Box.Box>();
+        stack.Push(root);
+        while (stack.TryPop(out var node))
+        {
+            if (ReferenceEquals(node, target))
+            {
+                return found;
+            }
+
+            if (node is TextBox text)
+            {
+                foreach (var fragment in text.Fragments)
+                {
+                    var block = vertical ? reversed ? fragment.X + fragment.Width : fragment.X : fragment.Y;
+                    if (fragment.Text.Length > 0 && fragment.Width > 0 && fragment.Height > 0
+                        && Math.Abs(block - blockCoordinate) < 0.01)
+                    {
+                        found = true;
+                    }
+                }
+
+                continue;
+            }
+
+            if (node.Style is { } nodeStyle && (BlockLayout.IsOutOfFlow(nodeStyle) || BlockLayout.IsFloat(nodeStyle)))
+            {
+                continue;
+            }
+
+            for (var i = node.Children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(node.Children[i]);
+            }
+        }
+
+        return false;
     }
 }

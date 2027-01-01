@@ -469,11 +469,8 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IBidiTextMeasurer, I
         var descentUnits = Math.Abs(h.Descender);
         if (h.LineGap == 0 && h.Ascender + descentUnits == fm.UnitsPerEm)
         {
-            // Match the glyph paths' 26.6 fixed-point grid. Whole-pixel
-            // rounding moves the ink away from the edges of a full-em line.
-            const double fontGrid = 64;
-            var scaledAscent = (double)h.Ascender * font.Size / fm.UnitsPerEm;
-            var exactAscent = Math.Round(scaledAscent * fontGrid, MidpointRounding.AwayFromZero) / fontGrid;
+            // Round only at raster time so full-em glyphs meet the line edges.
+            var exactAscent = (double)h.Ascender * font.Size / fm.UnitsPerEm;
             return ApplyDescriptorMetrics(font, (exactAscent, font.Size - exactAscent, 0));
         }
 

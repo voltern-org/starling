@@ -592,8 +592,17 @@ internal sealed partial class BlockLayout
         foreach (var child in box.Children)
         {
             if (child.Style?.Get(PropertyId.BreakBefore) is not CssKeyword { Name: "auto" }
-                || child.Style.Get(PropertyId.BreakAfter) is not CssKeyword { Name: "auto" }
-                || !CanSliceVerticalSubtree(child))
+                || child.Style.Get(PropertyId.BreakAfter) is not CssKeyword { Name: "auto" })
+            {
+                return false;
+            }
+
+            if (child is AnonymousBlockBox)
+            {
+                continue;
+            }
+
+            if (!CanSliceVerticalSubtree(child))
             {
                 return false;
             }
@@ -619,6 +628,11 @@ internal sealed partial class BlockLayout
     }
 
     internal static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, FloatShapeAxes axes, bool fromBottom)
+        => ProjectVerticalLine(box, blockSize, inlineSize, axes, fromBottom,
+            VerticalTextIndent(box, inlineSize, fromBottom));
+
+    private static void ProjectVerticalLine(Box.Box box, double blockSize, double inlineSize, FloatShapeAxes axes,
+        bool fromBottom, double indent)
     {
         var fromRight = axes.BlockReversed;
         foreach (var child in box.Children)
@@ -631,7 +645,7 @@ internal sealed partial class BlockLayout
                     text.Fragments[i] = f with
                     {
                         X = fromRight ? blockSize - f.Y - f.Height : f.Y,
-                        Y = ProjectInline(f.X, f.Width),
+                        Y = ProjectInline(f.X, f.Width) - (f.Y == 0 ? indent : 0),
                         Width = f.Height,
                         Height = f.Width,
                         Sideways = true,
@@ -651,7 +665,7 @@ internal sealed partial class BlockLayout
             }
             else if (child is InlineBox { Frame.Width: 0, Frame.Height: 0 })
             {
-                ProjectVerticalLine(child, blockSize, inlineSize, axes, fromBottom);
+                ProjectVerticalLine(child, blockSize, inlineSize, axes, fromBottom, indent);
             }
             else
             {
@@ -662,5 +676,32 @@ internal sealed partial class BlockLayout
         }
 
         double ProjectInline(double start, double width) => axes.InlineReversed ? inlineSize - start - width : start;
+    }
+
+    private static double VerticalTextIndent(Box.Box box, double inlineSize, bool fromBottom)
+    {
+        if (!fromBottom || box.Style is not { } style
+            || style.Get(PropertyId.WritingMode) is not CssKeyword { Name: "vertical-lr" or "vertical-rl" }
+            || style.Get(PropertyId.Direction) is not CssKeyword { Name: "rtl" })
+        {
+            return 0;
+        }
+
+        // The reversed inline axis shifts the first line by its start indent.
+        var value = style.Get(PropertyId.TextIndent);
+        if (value is CssValueList { Values: [var first, ..] } list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is CssKeyword { Name: "hanging" })
+                {
+                    return 0;
+                }
+            }
+
+            value = first;
+        }
+
+        return ResolveLength(value, inlineSize, viewport: null, allowAuto: false) ?? 0;
     }
 }

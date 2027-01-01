@@ -270,7 +270,8 @@ public static partial class PropertyRegistry
             yield break;
         }
 
-        var name = Unalias(declaration.Name.ToLowerInvariant());
+        var declared = declaration.Name.ToLowerInvariant();
+        var name = Unalias(declared);
 
         // CSS Variables 1 §3: a value with a substitution function is valid at
         // parse time and is parsed only after substitution, so the grammar of
@@ -295,6 +296,13 @@ public static partial class PropertyRegistry
             }
 
             yield break;
+        }
+
+        // Compatibility Standard §3.4: -webkit-perspective and -webkit-transform
+        // also take unitless numbers, which mean px.
+        if (TryRewriteLegacyWebkit(declared, declaration.Value, out var legacyValue))
+        {
+            declaration = declaration with { Value = legacyValue };
         }
 
         if (ImageSetParser.Normalize(CssRandom.Index(declaration.Value, name)) is not { } normalized)
@@ -556,10 +564,9 @@ public static partial class PropertyRegistry
 
             // Visual effects
             PropertyId.Transform or PropertyId.Translate or PropertyId.Scale or PropertyId.Rotate => new CssKeyword("none"),
-            PropertyId.TransformOrigin => new CssKeyword("50% 50% 0"),
+            PropertyId.TransformOrigin or PropertyId.PerspectiveOrigin => new CssValueList([new CssPercentage(50), new CssPercentage(50)]),
             PropertyId.TransformBox => new CssKeyword("view-box"),
             PropertyId.Perspective => new CssKeyword("none"),
-            PropertyId.PerspectiveOrigin => new CssKeyword("50% 50%"),
             // CSS Transforms 2 §5.
             PropertyId.TransformStyle => new CssKeyword("flat"),
             PropertyId.BackfaceVisibility => new CssKeyword("visible"),
@@ -695,6 +702,7 @@ public static partial class PropertyRegistry
             PropertyId.MarkerStart or PropertyId.MarkerMid or PropertyId.MarkerEnd => new CssKeyword("none"),
 
             PropertyId.CaptionSide => new CssKeyword("top"),
+            PropertyId.Overlay => new CssKeyword("none"),
             PropertyId.TableLayout => new CssKeyword("auto"),
             PropertyId.BorderSpacing => CssLength.Zero,
             PropertyId.BorderCollapse => new CssKeyword("separate"),
@@ -1766,6 +1774,98 @@ public static partial class PropertyRegistry
 
     private static bool IsCssWideKeyword(CssValue value)
         => value is CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" or "revert-rule" };
+
+    private static bool TryRewriteLegacyWebkit(string declared, IReadOnlyList<CssComponentValue> value,
+        out IReadOnlyList<CssComponentValue> rewritten)
+    {
+        rewritten = value;
+        if (declared == "-webkit-perspective")
+        {
+            CssToken? number = null;
+            var count = 0;
+            foreach (var component in value)
+            {
+                if (component is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+                {
+                    continue;
+                }
+
+                count++;
+                number = component is CssTokenValue token ? token.Token : null;
+            }
+
+            if (count == 1 && number is { Type: CssTokenType.Number } numeric)
+            {
+                rewritten = [new CssTokenValue(new CssToken(CssTokenType.Dimension, Number: numeric.Number, Unit: "px"))];
+                return true;
+            }
+
+            return false;
+        }
+
+        if (declared != "-webkit-transform")
+        {
+            return false;
+        }
+
+        List<CssComponentValue>? result = null;
+        for (var i = 0; i < value.Count; i++)
+        {
+            var component = value[i];
+            if (component is CssFunction { Name: var name } function
+                && name.Equals("perspective", StringComparison.OrdinalIgnoreCase)
+                && TryLegacyPerspective(function, out var converted))
+            {
+                if (result is null)
+                {
+                    result = new List<CssComponentValue>(value.Count);
+                    for (var j = 0; j < i; j++)
+                    {
+                        result.Add(value[j]);
+                    }
+                }
+
+                result.Add(converted);
+                continue;
+            }
+
+            result?.Add(component);
+        }
+
+        if (result is not null)
+        {
+            rewritten = result;
+            return true;
+        }
+
+        return false;
+
+        static bool TryLegacyPerspective(CssFunction function, out CssFunction converted)
+        {
+            CssToken? number = null;
+            var count = 0;
+            foreach (var argument in function.Values)
+            {
+                if (argument is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+                {
+                    continue;
+                }
+
+                count++;
+                number = argument is CssTokenValue token ? token.Token : null;
+            }
+
+            if (count == 1 && number is { Type: CssTokenType.Number } numeric)
+            {
+                converted = new CssFunction(function.Name,
+                    [new CssTokenValue(new CssToken(CssTokenType.Dimension, Number: numeric.Number, Unit: "px"))]);
+                return true;
+            }
+
+            converted = function;
+            return false;
+        }
+    }
 
     private static bool IsBlendModeKeyword(CssValue value)
         => value is CssKeyword keyword && ColorLayerBlend.Parse(keyword.Name) is not null;

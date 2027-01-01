@@ -173,7 +173,7 @@ internal sealed partial class InlineLayout
         // The inline boxes open at the cursor: the text placed before each
         // began and where its content starts, so a box that closes without
         // text of its own gets an anchor.
-        var openBoxes = new Stack<(int Fragments, double X, double Y)>();
+        var openBoxes = new Stack<(int Fragments, double X, double Y, double LineHeight)>();
 
         var hasInFlow = false;
         var afterTrailingBreak = false;
@@ -263,18 +263,25 @@ internal sealed partial class InlineLayout
                     }
 
                     edge.Box.EmptyAnchor = null;
-                    openBoxes.Push((fragments.Count, cursorX, cursorY));
+                    openBoxes.Push((fragments.Count, cursorX, cursorY, currentLineHeight));
                     OpenInlineBounds(line, edge.Box, edge.FirstLine);
                 }
                 else if (edge.Box.Metrics is { } metrics)
                 {
-                    if (openBoxes.TryPop(out var before) && before.Fragments == fragments.Count)
+                    var opened = openBoxes.TryPop(out var before);
+                    if (opened && before.Fragments == fragments.Count)
                     {
                         // Content on one line, such as an image, spans the
                         // anchor; content that wrapped leaves it at the end.
                         var sameLine = before.Y.Equals(cursorY);
                         var anchorX = sameLine ? before.X : cursorX;
                         PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
+                    }
+                    else if (opened && !HasFragmentAtY(fragments, before.Fragments, before.Y))
+                    {
+                        // The box opened on a line its content moved off. Its
+                        // border box still has an empty fragment there.
+                        PlaceOpeningAnchor(edge.Box, fragments, before.Fragments, before.X, before.Y, before.LineHeight);
                     }
 
                     line.CloseInlineBox();
@@ -2722,19 +2729,59 @@ internal sealed partial class InlineLayout
     /// </summary>
     private void PlaceEmptyAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, double x, double width, double y, double lineHeight)
     {
+        var anchor = NewEmptyAnchor(box, out var baseline);
+        box.EmptyAnchor = anchor;
+        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
+        _lineStates.Peek().AddText(anchor, 0, baseline, ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style)));
+    }
+
+    // A box whose content starts on a later line still occupies its opening
+    // line with a zero-width fragment (CSSOM View client rects).
+    private void PlaceOpeningAnchor(InlineBox box, List<(TextBox Owner, int Index)> fragments, int index, double x, double y, double lineHeight)
+    {
+        if (index > 0)
+        {
+            var (owner, fragmentIndex) = fragments[index - 1];
+            var previous = owner.Fragments[fragmentIndex];
+            if (previous.Y.Equals(y) && Math.Abs(previous.X + previous.Width - x) < 0.001
+                && WhiteSpaceMode.IsTrimmableSpace(previous.Text) && WhiteSpaceMode.Resolve(owner.Style).CollapseSpaces)
+            {
+                x = previous.X;
+            }
+        }
+
+        var anchor = NewEmptyAnchor(box, out var baseline);
+        box.EmptyAnchor = anchor;
+        anchor.Fragments.Add(new TextFragment(string.Empty, x, y, 0, lineHeight, baseline));
+        fragments.Insert(index, (anchor, 0));
+    }
+
+    private TextBox NewEmptyAnchor(InlineBox box, out double baseline)
+    {
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var ascent = _measurer.Baseline(fontSize, spec);
         var boxLineHeight = ResolveLineHeight(box.Style, fontSize, spec);
-        var baseline = _measurer.Baseline(fontSize, spec, boxLineHeight);
-        var anchor = new TextBox(string.Empty, box.Style)
+        baseline = _measurer.Baseline(fontSize, spec, boxLineHeight);
+        return new TextBox(string.Empty, box.Style)
         {
             ContentAreaAscent = ascent,
             ContentAreaHeight = _measurer.NormalLineHeight(fontSize, spec),
         };
-        box.EmptyAnchor = anchor;
-        AddFragment(anchor, fragments, new TextFragment(string.Empty, x, y, width, lineHeight, baseline));
-        _lineStates.Peek().AddText(anchor, 0, baseline, boxLineHeight);
+    }
+
+    private static bool HasFragmentAtY(List<(TextBox Owner, int Index)> fragments, int start, double y)
+    {
+        for (var i = start; i < fragments.Count; i++)
+        {
+            var (owner, index) = fragments[i];
+            if (owner.Fragments[index].Y.Equals(y))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

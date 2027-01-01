@@ -79,6 +79,22 @@ public class Element : Node
 
     internal CustomElementRegistryMode RegistryMode { get; set; }
 
+    // CSS Position 4 §3.3: true while the element's current computed overlay is
+    // auto, so the top layer renders it. Starts true so an element added to the
+    // top layer renders until its style is composed.
+    internal bool RenderedInTopLayer { get; private set; } = true;
+
+    internal void SetRenderedInTopLayer(bool rendered)
+    {
+        if (RenderedInTopLayer == rendered)
+        {
+            return;
+        }
+
+        RenderedInTopLayer = rendered;
+        OwnerDocument?.NoteTopLayerRenderingChanged(this);
+    }
+
     /// <summary>Sets the is value during element creation. An HTML element with
     /// an is value waits as "undefined" for its upgrade.</summary>
     internal void SetIsValue(string isValue)

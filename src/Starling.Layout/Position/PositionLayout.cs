@@ -3,6 +3,7 @@ using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Block;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 
 namespace Starling.Layout.Position;
 
@@ -102,58 +103,83 @@ internal sealed partial class PositionLayout
     /// </summary>
     private void ApplyRelativeOffsetsToDescendants(Box.Box root)
     {
-        Stack<(Box.Box Parent, int NextChild)>? pending = null;
-        var parent = root;
-        var index = 0;
-        while (true)
+        var previousInlineShifts = PushRelativeInlineShifts();
+        List<Box.Box>? deferred = null;
+        try
         {
-            if (index == parent.Children.Count)
+            Stack<(Box.Box Parent, int NextChild)>? pending = null;
+            var parent = root;
+            var index = 0;
+            while (true)
             {
-                if (pending is null || !pending.TryPop(out var frame))
+                if (index == parent.Children.Count)
                 {
-                    return;
+                    if (pending is null || !pending.TryPop(out var frame))
+                    {
+                        break;
+                    }
+
+                    (parent, index) = frame;
                 }
 
-                (parent, index) = frame;
+                var child = parent.Children[index++];
+                if (child.IsBlockInInline)
+                {
+                    (deferred ??= []).Add(child);
+                }
+                else
+                {
+                    ApplyRelativeOffset(child);
+                }
+
+                if (child.Children.Count == 0)
+                {
+                    continue;
+                }
+
+                if (index < parent.Children.Count)
+                {
+                    (pending ??= new()).Push((parent, index));
+                }
+
+                parent = child;
+                index = 0;
             }
 
-            var child = parent.Children[index++];
-            ApplyRelativeOffset(child);
-            if (child.Children.Count == 0)
+            if (deferred is not null)
             {
-                continue;
+                foreach (var child in deferred)
+                {
+                    ApplyRelativeOffset(child, includeInlineAncestors: true);
+                }
             }
-
-            if (index < parent.Children.Count)
-            {
-                (pending ??= new()).Push((parent, index));
-            }
-
-            parent = child;
-            index = 0;
+        }
+        finally
+        {
+            PopRelativeInlineShifts(previousInlineShifts);
         }
     }
 
     private void ApplyRelativeOffset(Box.Box box)
+        => ApplyRelativeOffset(box, includeInlineAncestors: false);
+
+    private void ApplyRelativeOffset(Box.Box box, bool includeInlineAncestors)
     {
         var props = PropsOf(box);
         if (props.Kind is PositionKind.Relative)
         {
-            // Percentage basis for top/bottom is the containing block's
-            // *height*, and for left/right is its *width*. The containing
-            // block for an in-flow element is its parent's content box.
-            var (cbWidth, cbHeight) = ContainingBlockContentSizeOf(box.Parent);
+            var (dx, dy) = RelativeOffsetOf(box, props);
+            if (box.Kind is BoxKind.Inline)
+            {
+                RecordInlineRelativeShift(box, dx, dy);
+            }
 
-            var leftPx = props.Left.Resolve(cbWidth);
-            var rightPx = props.Right.Resolve(cbWidth);
-            var topPx = props.Top.Resolve(cbHeight);
-            var bottomPx = props.Bottom.Resolve(cbHeight);
-
-            // Opposing non-auto insets favor the containing block's start edge.
-            var style = box.Parent?.Style;
-            var (reverseX, reverseY) = ReversedAxes(ModeOf(style), style);
-            var dx = reverseX ? -rightPx ?? leftPx ?? 0 : leftPx ?? -rightPx ?? 0;
-            var dy = reverseY ? -bottomPx ?? topPx ?? 0 : topPx ?? -bottomPx ?? 0;
+            if (includeInlineAncestors)
+            {
+                var (ancestorX, ancestorY) = InlineAncestorRelativeShift(box);
+                dx += ancestorX;
+                dy += ancestorY;
+            }
 
             var natural = NaturalFrameOf(box);
             CommitShift(box, natural, natural.Translate(dx, dy));
@@ -174,6 +200,15 @@ internal sealed partial class PositionLayout
             var natural = NaturalFrameOf(box);
             var basis = StickyLayout.PercentageBasis(StickyLayout.ScrollContainerOf(box), _viewport);
             CommitShift(box, natural, StickyLayout.ResolveOffset(natural, cbLocal, props, basis));
+        }
+        else if (includeInlineAncestors)
+        {
+            var (ancestorX, ancestorY) = InlineAncestorRelativeShift(box);
+            if (ancestorX != 0 || ancestorY != 0)
+            {
+                var natural = NaturalFrameOf(box);
+                CommitShift(box, natural, natural.Translate(ancestorX, ancestorY));
+            }
         }
     }
 
@@ -284,44 +319,159 @@ internal sealed partial class PositionLayout
         var contentOriginX = paddingBoxRect.X + box.Padding.Left;
         var contentOriginY = paddingBoxRect.Y + box.Padding.Top;
 
+        // CSS Position 3 §2.1: an inline ancestor's containing block spans
+        // its line fragments rather than a border box of its own.
+        if (TryInlineContainingBlock(box, out var inlineContainingBlock))
+        {
+            paddingBoxRect = inlineContainingBlock.Bounds;
+        }
+
         var props = PropsOf(box);
 
-        // Sticky constraints at layout time: natural
-        // frame, containing block, resolved insets, and the one scroller this
-        // element binds to — everything scroll-time arithmetic needs, all in
-        // the scroller's padding-box (scrollport-origin) space. Recorded every
-        // pass; the store sweeps entries the pass did not re-record.
+        // Sticky constraints at layout time: natural frame, containing block,
+        // resolved insets and each axis's own nearest scroll container, in that
+        // scroller's content-box space. Recorded every pass; the store sweeps
+        // entries the pass did not re-record.
         if (_scroll is { } scrollStore && props.Kind == PositionKind.Sticky && box.Element is { } stickyEl)
         {
-            var (cbW, cbH) = ContainingBlockContentSizeOf(box.Parent);
-            var basis = StickyLayout.PercentageBasis(scroller, _viewport);
-            var cbRight = parentContentOriginX + cbW - scrollerPadX;
-            var cbBottom = parentContentOriginY + cbH - scrollerPadY;
-            // When the containing block IS the bound scroller, the constraint
-            // rectangle is the scroller's scrollable area, not its (fixed)
-            // content box — otherwise the canonical "sticky header as direct
-            // child of the scroller" pins for only contentHeight−natural px
-            // and then stops dead mid-scroll. v1 models that as unbounded end
-            // edges, exact whenever element+inset fit inside the scrollport.
-            if (scroller is not null && ReferenceEquals(box.Parent, scroller))
+            var naturalDocX = borderBoxDocX;
+            var naturalDocY = borderBoxDocY;
+            var naturalWidth = box.Frame.Width;
+            var naturalHeight = box.Frame.Height;
+            if (box is InlineBox inline && inline.Metrics is { } inlineMetrics)
             {
-                cbRight = double.PositiveInfinity;
-                cbBottom = double.PositiveInfinity;
+                var fragments = new List<Rect>();
+                Inline.InlineBoxFragments.CollectBorderBoxes(inline, inlineMetrics, fragments);
+                if (fragments.Count > 0)
+                {
+                    double left = double.PositiveInfinity, top = double.PositiveInfinity;
+                    double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+                    foreach (var fragment in fragments)
+                    {
+                        left = System.Math.Min(left, fragment.X);
+                        top = System.Math.Min(top, fragment.Y);
+                        right = System.Math.Max(right, fragment.Right);
+                        bottom = System.Math.Max(bottom, fragment.Bottom);
+                    }
+
+                    naturalDocX = parentContentOriginX + left;
+                    naturalDocY = parentContentOriginY + top;
+                    naturalWidth = right - left;
+                    naturalHeight = bottom - top;
+                }
             }
-            scrollStore.RecordSticky(stickyEl, new Scroll.StickyConstraints(
-                NaturalX: borderBoxDocX - scrollerPadX,
-                NaturalY: borderBoxDocY - scrollerPadY,
-                Width: box.Frame.Width,
-                Height: box.Frame.Height,
-                CbX: parentContentOriginX - scrollerPadX,
-                CbY: parentContentOriginY - scrollerPadY,
-                CbRight: cbRight,
-                CbBottom: cbBottom,
-                Top: props.Top.Resolve(basis.Height),
-                Right: props.Right.Resolve(basis.Width),
-                Bottom: props.Bottom.Resolve(basis.Height),
-                Left: props.Left.Resolve(basis.Width),
-                Scroller: scroller?.Element));
+
+            Box.Box? cbBox = box.Parent;
+            var boxDisplay = box.Style?.Get(PropertyId.Display) is CssKeyword displayKeyword ? displayKeyword.Name : null;
+            if (cbBox is not null && Tree.TableBoxes.IsTableInternal(boxDisplay))
+            {
+                for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+                {
+                    if (Table.TableLayout.IsTable(ancestor))
+                    {
+                        cbBox = ancestor;
+                        break;
+                    }
+                }
+            }
+            else if (cbBox is not null)
+            {
+                while (cbBox.Parent is not null && (cbBox is AnonymousBlockBox || cbBox is InlineBox { Metrics: not null }))
+                {
+                    cbBox = cbBox.Parent;
+                }
+            }
+
+            var cbRect = cbBox is null
+                ? (X: 0d, Y: 0d, Width: _viewport.Width, Height: _viewport.Height)
+                : StickyLayout.ContentRect(cbBox);
+            var cbW = cbRect.Width;
+            var cbH = cbRect.Height;
+            var containingStyle = cbBox?.Style ?? box.Style;
+            var (revX, revY) = ReversedAxes(ModeOf(containingStyle), containingStyle);
+            var (scrollerXBox, fixedX) = StickyLayout.AxisScrollContainerOf(box, horizontal: true);
+            var (scrollerYBox, fixedY) = StickyLayout.AxisScrollContainerOf(box, horizontal: false);
+            var scrollX = StickyLayout.ContentBox(scrollerXBox, _viewport);
+            var scrollY = ReferenceEquals(scrollerYBox, scrollerXBox)
+                ? scrollX
+                : StickyLayout.ContentBox(scrollerYBox, _viewport);
+            var portX = scrollX.Width;
+            var portY = scrollY.Height;
+            var naturalPhysX = naturalDocX - scrollX.OriginX;
+            var naturalPhysY = naturalDocY - scrollY.OriginY;
+            var cbPhysX0 = cbRect.X - scrollX.OriginX;
+            var cbPhysY0 = cbRect.Y - scrollY.OriginY;
+            var logicalNaturalX = revX ? portX - (naturalPhysX + naturalWidth) : naturalPhysX;
+            var logicalNaturalY = revY ? portY - (naturalPhysY + naturalHeight) : naturalPhysY;
+            var cbLogicalX0 = revX ? portX - (cbPhysX0 + cbW) : cbPhysX0;
+            var cbLogicalX1 = revX ? portX - cbPhysX0 : cbPhysX0 + cbW;
+            var cbLogicalY0 = revY ? portY - (cbPhysY0 + cbH) : cbPhysY0;
+            var cbLogicalY1 = revY ? portY - cbPhysY0 : cbPhysY0 + cbH;
+            var leftPx = props.Left.Resolve(portX);
+            var rightPx = props.Right.Resolve(portX);
+            var topPx = props.Top.Resolve(portY);
+            var bottomPx = props.Bottom.Resolve(portY);
+            Starling.Dom.Element? stickyParent = null;
+            for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Element is not null && PropsOf(ancestor).Kind == PositionKind.Sticky)
+                {
+                    stickyParent = ancestor.Element;
+                    break;
+                }
+            }
+
+            Starling.Dom.Element? stickyCbParent = null;
+            for (var ancestor = cbBox; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Element is not null && PropsOf(ancestor).Kind == PositionKind.Sticky)
+                {
+                    stickyCbParent = ancestor.Element;
+                    break;
+                }
+            }
+
+            scrollStore.RecordSticky(stickyEl, new Scroll.StickyPlacement
+            {
+                X = new Scroll.StickyAxisConstraints
+                {
+                    Natural = logicalNaturalX,
+                    Size = naturalWidth,
+                    CbStart = cbLogicalX0,
+                    CbEnd = cbLogicalX1,
+                    CbAfterScrollerOverflow = scrollerXBox is not null && ReferenceEquals(cbBox, scrollerXBox),
+                    PortExtent = portX,
+                    MarginStart = revX ? box.Margin.Right : box.Margin.Left,
+                    MarginEnd = revX ? box.Margin.Left : box.Margin.Right,
+                    StartInset = revX ? rightPx : leftPx,
+                    EndInset = revX ? leftPx : rightPx,
+                    Scroller = scrollerXBox?.Element,
+                    Reversed = revX,
+                    FixedToViewport = fixedX,
+                    ScrollerPaddingStart = scrollX.PadLeft,
+                    ScrollerPaddingEnd = scrollerXBox?.Padding.Right ?? 0,
+                },
+                Y = new Scroll.StickyAxisConstraints
+                {
+                    Natural = logicalNaturalY,
+                    Size = naturalHeight,
+                    CbStart = cbLogicalY0,
+                    CbEnd = cbLogicalY1,
+                    CbAfterScrollerOverflow = scrollerYBox is not null && ReferenceEquals(cbBox, scrollerYBox),
+                    PortExtent = portY,
+                    MarginStart = revY ? box.Margin.Bottom : box.Margin.Top,
+                    MarginEnd = revY ? box.Margin.Top : box.Margin.Bottom,
+                    StartInset = revY ? bottomPx : topPx,
+                    EndInset = revY ? topPx : bottomPx,
+                    Scroller = scrollerYBox?.Element,
+                    Reversed = revY,
+                    FixedToViewport = fixedY,
+                    ScrollerPaddingStart = scrollY.PadTop,
+                    ScrollerPaddingEnd = scrollerYBox?.Padding.Bottom ?? 0,
+                },
+                StickyParent = stickyParent,
+                StickyCbParent = stickyCbParent,
+            });
         }
 
         // If this box is out-of-flow, position it now. The containing block
@@ -348,6 +498,11 @@ internal sealed partial class PositionLayout
             box.FixedToViewport = props.Kind == PositionKind.Fixed && found is null;
             box.SetContainingBlock(outOfFlow: true, found?.Box);
             var cb = found?.PaddingBox ?? _initialContainingBlock;
+            List<Rect>? containingFragments = null;
+            if (found is { } foundInline && TryInlineContainingBlock(foundInline.Box, out var inlineBlock) && inlineBlock.Columns is { } inlineColumns)
+            {
+                containingFragments = inlineColumns;
+            }
             if (found is { Box.GridPositioningTracks: { } grid } gridBlock)
             {
                 cb = grid.ContainingArea(box.Style, cb, gridBlock.Box.Padding);
@@ -406,6 +561,11 @@ internal sealed partial class PositionLayout
                 }
             }
 
+            if (containingFragments is { Count: > 1 })
+            {
+                FragmentInlineColumns(box, containingFragments, parentContentOriginX, parentContentOriginY);
+            }
+
             // The placement re-laid this box wholesale (out-of-flow boxes have
             // no reuse key), so its scroll-extent chain is stale and an
             // out-of-flow scroller owes a scoped re-measure. Conservative on
@@ -428,6 +588,11 @@ internal sealed partial class PositionLayout
                 box.Frame.Height - box.Border.Vertical);
             contentOriginX = paddingBoxRect.X + box.Padding.Left;
             contentOriginY = paddingBoxRect.Y + box.Padding.Top;
+        }
+
+        if (box.IsBlockInInline)
+        {
+            PushInlineAncestors(box, parentContentOriginX, parentContentOriginY, ancestorStack);
         }
 
         // Push the padding-box rect for *this* box if it establishes a
@@ -476,6 +641,8 @@ internal sealed partial class PositionLayout
             xAxis = p.Apply(xAxis, horizontal: true);
             yAxis = p.Apply(yAxis, horizontal: false);
         }
+        (staticX, staticY) = RefineInlineStaticPosition(box, cbDocRect, parentContentOriginY, staticX, staticY);
+        (staticX, staticY) = RefineFlexStaticPosition(box, cbDocRect, parentContentOriginX, parentContentOriginY, staticX, staticY);
         var ratioSize = PreferredRatioSize(box, props, cbDocRect, xAxis, yAxis);
         if (ModeOf(box.Style) is not WritingMode.HorizontalTb)
         {
@@ -486,10 +653,8 @@ internal sealed partial class PositionLayout
 
         var horizontalEdges = box.Padding.Horizontal + box.Border.Horizontal;
         var verticalEdges = box.Padding.Vertical + box.Border.Vertical;
-        var leftInset = props.Left.Resolve(cbDocRect.Width);
-        var rightInset = props.Right.Resolve(cbDocRect.Width);
-        var topInset = props.Top.Resolve(cbDocRect.Height);
-        var bottomInset = props.Bottom.Resolve(cbDocRect.Height);
+        var (leftInset, rightInset) = ResolveInsets(props.Left, props.Right, cbDocRect.Width, xAxis.Reversed);
+        var (topInset, bottomInset) = ResolveInsets(props.Top, props.Bottom, cbDocRect.Height, yAxis.Reversed);
 
         // A definite block size can determine a descendant's intrinsic
         // contribution through a percentage height and preferred ratio.
@@ -505,26 +670,30 @@ internal sealed partial class PositionLayout
             contentHeight = _block.ClampHeight(box, definite, cbDocRect.Height);
         }
 
-        var availableWidth = Math.Max(0, cbDocRect.Width - box.Margin.Horizontal - horizontalEdges);
+        var availableWidth = Math.Max(0, cbDocRect.Width - (leftInset ?? 0) - (rightInset ?? 0)
+            - box.Margin.Horizontal - horizontalEdges);
         var width = ratioSize?.Width
             ?? BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
-            ?? IntrinsicWidth(box, props, cbDocRect);
+            ?? IntrinsicWidth(box, cbDocRect, availableWidth);
         if (width is null)
         {
-            if (xAxis.Stretch && leftInset is { } l && rightInset is { } r)
+            // A ratio alone fills the available width. Clamp it below against
+            // the original containing block, before transferring the ratio.
+            if ((xAxis.Stretch && leftInset is not null && rightInset is not null)
+                || (box is ImageBox { Natural: NaturalDimensions.RatioOnly } && contentHeight is null))
             {
-                width = Math.Max(0, cbDocRect.Width - l - r - box.Margin.Horizontal - horizontalEdges);
+                width = availableWidth;
             }
             else if (box is ImageBox image)
             {
-                width = _block.ReplacedSize(image, cbDocRect.Width).Width;
+                width = _block.PositionedReplacedSize(image, cbDocRect.Width, cbDocRect.Height).Width;
             }
             else
             {
                 var space = staticX.Available(leftInset, rightInset, cbDocRect.Width);
                 var stretch = Math.Max(0, space - box.Margin.Horizontal - horizontalEdges);
                 width = box.Style?.Get(PropertyId.Width) is CssKeyword { Name: "stretch" }
-                    ? stretch : Math.Max(_block.FitContentWidth(box, stretch, cbDocRect.Width, contentHeight), _block.InputContentWidth(box));
+                    ? stretch : Math.Max(ShrinkToFitWidth(box, stretch, cbDocRect.Width, contentHeight), _block.InputContentWidth(box));
             }
         }
 
@@ -561,7 +730,8 @@ internal sealed partial class PositionLayout
         {
             constrainedHeight = Math.Max(constrainedHeight, naturalHeight);
         }
-        if (contentHeight is null && constrainedHeight != naturalHeight
+        constrainedHeight = ClampIntrinsicHeight(box, constrainedHeight, naturalHeight);
+        if ((contentHeight is null ? constrainedHeight != naturalHeight : constrainedHeight != contentHeight)
             && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
         {
             _block.LayoutItem(box, contentWidth, constrainedHeight, subgrid: default);
@@ -605,8 +775,8 @@ internal sealed partial class PositionLayout
         Size? ratioSize)
     {
         var (widthBasis, heightBasis) = (containingRect.Width, containingRect.Height);
-        var (left, right) = (props.Left.Resolve(widthBasis), props.Right.Resolve(widthBasis));
-        var (top, bottom) = (props.Top.Resolve(heightBasis), props.Bottom.Resolve(heightBasis));
+        var (left, right) = ResolveInsets(props.Left, props.Right, widthBasis, xAxis.Reversed);
+        var (top, bottom) = ResolveInsets(props.Top, props.Bottom, heightBasis, yAxis.Reversed);
         var horizontalEdges = box.Padding.Horizontal + box.Border.Horizontal;
         var verticalEdges = box.Padding.Vertical + box.Border.Vertical;
         var availableWidth = Math.Max(0, staticX.Available(left, right, widthBasis) - box.Margin.Horizontal - horizontalEdges);
@@ -763,7 +933,10 @@ internal sealed partial class PositionLayout
 
         if (box.Kind == BoxKind.Inline && style.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
         {
-            return false;
+            // CSS Filter Effects 1 §5 applies to every element, including
+            // non-atomic inlines; transforms and containment do not.
+            return !IsKeyword(style.Get(PropertyId.Filter), "none")
+                || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none");
         }
 
         return !IsKeyword(style.Get(PropertyId.Transform), "none")
@@ -772,6 +945,7 @@ internal sealed partial class PositionLayout
             || !IsKeyword(style.Get(PropertyId.Rotate), "none")
             || !IsKeyword(style.Get(PropertyId.Perspective), "none")
             || IsKeyword(style.Get(PropertyId.TransformStyle), "preserve-3d")
+            || (BoxTransform.HidesBackface(style) && BoxTransform.ThreeDContextParent(box, TransformInputs.LayoutStyles) is not null)
             || !IsKeyword(style.Get(PropertyId.Filter), "none")
             || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none")
             || box.HasLayoutOrPaintContainment(style)
@@ -799,6 +973,204 @@ internal sealed partial class PositionLayout
             ? PositionedProps.Static
             : PositionParser.Parse(style, _viewport);
 
+    // CSS 2.1 §9.2.1.1 splits an inline around an in-flow block. The pieces
+    // stay the DOM ancestor's boxes, so a block-in-inline subtree still
+    // resolves positioned inline ancestors through the sibling pieces.
+    private void PushInlineAncestors(Box.Box box, double parentContentX, double parentContentY, Stack<ContainingBlock> ancestorStack)
+    {
+        if (box.Element is not { } element || box.Parent is not { } parent)
+        {
+            return;
+        }
+
+        List<ContainingBlock>? found = null;
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            List<InlineBox>? pieces = null;
+            foreach (var sibling in parent.Children)
+            {
+                if (sibling is AnonymousBlockBox or InlineBox)
+                {
+                    CollectSplitInlinePieces(sibling, ancestor, ref pieces);
+                }
+            }
+
+            if (pieces is null)
+            {
+                continue;
+            }
+
+            Rect? bounds = null;
+            Box.Box? representative = null;
+            var containsFixed = false;
+            foreach (var piece in pieces)
+            {
+                var x = parentContentX + piece.Frame.X + piece.Border.Left;
+                var y = parentContentY + piece.Frame.Y + piece.Border.Top;
+                var rect = new Rect(x, y, piece.Frame.Width - piece.Border.Horizontal,
+                    piece.Frame.Height - piece.Border.Vertical);
+                if (bounds is { } existing)
+                {
+                    var left = System.Math.Min(existing.X, rect.X);
+                    var top = System.Math.Min(existing.Y, rect.Y);
+                    rect = new Rect(left, top, System.Math.Max(existing.Right, rect.Right) - left,
+                        System.Math.Max(existing.Bottom, rect.Bottom) - top);
+                }
+
+                bounds = rect;
+                representative ??= piece;
+                containsFixed |= ContainsFixedDescendants(piece, piece.Style);
+            }
+
+            if (bounds is not { } paddingBox || representative is null
+                || (!PropsOf(representative).IsContainingBlockForAbsolute && !containsFixed))
+            {
+                continue;
+            }
+
+            (found ??= []).Add(new ContainingBlock(representative, paddingBox, containsFixed));
+        }
+
+        if (found is null)
+        {
+            return;
+        }
+
+        for (var i = found.Count - 1; i >= 0; i--)
+        {
+            ancestorStack.Push(found[i]);
+        }
+    }
+
+    private static void CollectSplitInlinePieces(Box.Box node, Starling.Dom.Element element, ref List<InlineBox>? pieces)
+    {
+        if (node is InlineBox inline && inline.IsInlineSplitPiece && ReferenceEquals(inline.Element, element))
+        {
+            (pieces ??= []).Add(inline);
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (child is AnonymousBlockBox or InlineBox)
+            {
+                CollectSplitInlinePieces(child, element, ref pieces);
+            }
+        }
+    }
+
+    // A block-level out-of-flow box in an inline formatting context sits
+    // below the line boxes before it (CSS 2.1 §10.3.7).
+    private static (StaticAxis X, StaticAxis Y) RefineInlineStaticPosition(
+        Box.Box box, Rect cb, double parentY, StaticAxis x, StaticAxis y)
+    {
+        if (box.Parent is not { Kind: BoxKind.AnonymousBlock } parent
+            || BlockLayout.IsInlineLevelOutOfFlow(box) || ModeOf(parent.Style) is not WritingMode.HorizontalTb)
+        {
+            return (x, y);
+        }
+
+        var bottom = 0d;
+        foreach (var child in parent.Children)
+        {
+            if (ReferenceEquals(child, box))
+            {
+                break;
+            }
+
+            if (child is TextBox text)
+            {
+                foreach (var fragment in text.Fragments)
+                {
+                    bottom = System.Math.Max(bottom, fragment.Y + fragment.Height);
+                }
+            }
+            else if (child.Kind == BoxKind.Inline && !BlockLayout.IsOutOfFlow(child.Style))
+            {
+                bottom = System.Math.Max(bottom, child.Frame.Y + child.Frame.Height);
+            }
+        }
+
+        return bottom > 0
+            ? (x, StaticAxis.AtEdge(parentY + bottom, false, cb.Y, cb.Height))
+            : (x, y);
+    }
+
+    // CSS Flexbox §4.1 aligns the static position of an abspos child of a
+    // flex container as the hypothetical sole item. The alignment picks the
+    // static-position rectangle's anchor, which sets the available space for
+    // automatic sizing through CSS Align 3.
+    private (StaticAxis X, StaticAxis Y) RefineFlexStaticPosition(
+        Box.Box box, Rect cb, double parentX, double parentY, StaticAxis x, StaticAxis y)
+    {
+        if (box.InTopLayer || box.Parent is not { } parent || parent.Kind == BoxKind.AnonymousBlock
+            || parent.Style is not { } parentStyle || !BlockLayout.IsFlexContainer(parentStyle))
+        {
+            return (x, y);
+        }
+
+        var width = System.Math.Max(0, parent.Frame.Width - parent.Border.Horizontal - parent.Padding.Horizontal);
+        var height = System.Math.Max(0, parent.Frame.Height - parent.Border.Vertical - parent.Padding.Vertical);
+        var props = Flex.FlexParser.ParseContainer(parentStyle, width, height, _viewport);
+        var align = Flex.FlexParser.ParseItem(box.Style).AlignSelf ?? props.Align;
+        var main = MainFraction(props.Justify.Value, props.Axes.MainIsReversed);
+        var cross = CrossFraction(align.Value, props.Axes, box.Style);
+        return props.Axes.MainIsHorizontal
+            ? (Axis(parentX, width, cb.X, cb.Width, main), Axis(parentY, height, cb.Y, cb.Height, cross))
+            : (Axis(parentX, width, cb.X, cb.Width, cross), Axis(parentY, height, cb.Y, cb.Height, main));
+
+        static double MainFraction(Flex.JustifyContent justify, bool reversed) => justify switch
+        {
+            Flex.JustifyContent.FlexEnd => reversed ? 0 : 1,
+            Flex.JustifyContent.Center or Flex.JustifyContent.SpaceAround or Flex.JustifyContent.SpaceEvenly => 0.5,
+            _ => reversed ? 1 : 0,
+        };
+
+        static double CrossFraction(Flex.AlignItems align, Flex.FlexAxes axes, ComputedStyle? style) => align switch
+        {
+            Flex.AlignItems.Center => 0.5,
+            Flex.AlignItems.FlexEnd or Flex.AlignItems.End or Flex.AlignItems.LastBaseline => axes.CrossIsReversed ? 0 : 1,
+            Flex.AlignItems.SelfStart => Flex.FlexParser.SelfStartIsCrossEnd(style, axes) ? 1 : 0,
+            Flex.AlignItems.SelfEnd => Flex.FlexParser.SelfStartIsCrossEnd(style, axes) ? 0 : 1,
+            _ => axes.CrossIsReversed ? 1 : 0,
+        };
+
+        static StaticAxis Axis(double low, double span, double cbStart, double cbExtent, double fraction)
+        {
+            var anchor = low + fraction * span;
+            var before = anchor - cbStart;
+            var after = cbStart + cbExtent - anchor;
+            var available = fraction switch
+            {
+                0 => after,
+                1 => before,
+                _ => 2 * System.Math.Min(before, after),
+            };
+            return new StaticAxis(anchor, fraction, System.Math.Max(0, available));
+        }
+    }
+
+    // CSS Position 3 §4.3: a negative inset-modified containing block is
+    // floored at zero by adjusting the weaker inset — the logical end edge.
+    private static (double? Start, double? End) ResolveInsets(
+        Inset startInset, Inset endInset, double cbExtent, bool reversed)
+    {
+        var start = startInset.Resolve(cbExtent);
+        var end = endInset.Resolve(cbExtent);
+        if (start is { } s && end is { } e && s + e > cbExtent)
+        {
+            if (reversed)
+            {
+                start = cbExtent - e;
+            }
+            else
+            {
+                end = cbExtent - s;
+            }
+        }
+
+        return (start, end);
+    }
+
     // CSS Position 3 §§4.2–4.3. Both definite insets allow alignment.
     // Otherwise the single stronger inset or the static edge wins.
     private static (double Start, double UsedSize, double StartMargin, double EndMargin) ResolveAxis(
@@ -806,8 +1178,7 @@ internal sealed partial class PositionLayout
         double startMargin, double endMargin, bool startMarginAuto, bool endMarginAuto,
         StaticAxis fallback, AxisAlignment alignment)
     {
-        var s = startInset.Resolve(cbExtent);
-        var e = endInset.Resolve(cbExtent);
+        var (s, e) = ResolveInsets(startInset, endInset, cbExtent, alignment.Reversed);
         var size = Math.Max(0, explicitSize);
         var marginBox = startMargin + size + endMargin;
         double start;
@@ -859,18 +1230,52 @@ internal sealed partial class PositionLayout
     /// css-sizing-3 §3.2: a min-content, max-content or fit-content width, with the stretch size taken from the
     /// space between the insets, or the containing block when an inset is auto. Null for any other width.
     /// </summary>
-    private double? IntrinsicWidth(Box.Box box, PositionedProps props, Rect cbDocRect)
+    private double? IntrinsicWidth(Box.Box box, Rect cbDocRect, double availableWidth)
     {
         if (box is Box.ImageBox || box.Style?.Get(PropertyId.Width) is not { } width || !IsIntrinsicKeyword(width))
         {
             return null;
         }
 
-        var available = cbDocRect.Width - (props.Left.Resolve(cbDocRect.Width) ?? 0) - (props.Right.Resolve(cbDocRect.Width) ?? 0)
-            - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal;
-        return _block.TryResolveIntrinsicWidth(width, box, System.Math.Max(0, available), cbDocRect.Width, out var resolved)
+        return _block.TryResolveIntrinsicWidth(width, box, availableWidth, cbDocRect.Width, out var resolved)
             ? resolved
             : null;
+    }
+
+    // A row flex container's fit-content width can depend on a definite
+    // height: a flex item's percentage cross size transfers through its
+    // aspect ratio to the main axis.
+    private double ShrinkToFitWidth(Box.Box box, double stretch, double containerWidth, double? definiteHeight)
+    {
+        if (definiteHeight is { } height && stretch > 0 && box.Style is { } style
+            && BlockLayout.IsFlexContainer(style)
+            && Flex.FlexParser.ParseContainer(style, stretch, height, _viewport).Axes.MainIsHorizontal)
+        {
+            _block.LayoutItem(box, IntrinsicSizes.ProbeWidth, height, subgrid: default, measure: true);
+            return System.Math.Min(IntrinsicSizes.ContentExtent(box, maxContent: true), stretch);
+        }
+
+        return _block.FitContentWidth(box, stretch, containerWidth, definiteHeight);
+    }
+
+    private static double ClampIntrinsicHeight(Box.Box box, double height, double naturalHeight)
+    {
+        if (box.Style is not { } style)
+        {
+            return height;
+        }
+
+        if (IsIntrinsicKeyword(style.Get(PropertyId.MaxHeight)))
+        {
+            height = System.Math.Min(height, naturalHeight);
+        }
+
+        if (IsIntrinsicKeyword(style.Get(PropertyId.MinHeight)))
+        {
+            height = System.Math.Max(height, naturalHeight);
+        }
+
+        return height;
     }
 
     private static (double Width, double Height) ContainingBlockContentSizeOf(Box.Box? parent)

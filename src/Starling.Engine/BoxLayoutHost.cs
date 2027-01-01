@@ -1715,6 +1715,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             if (IsPositioned(ancestor)
+                || (box.Style?.Get(PropertyId.Position) is CssKeyword { Name: "absolute" } && box.ContainingBlockBox == ancestor)
                 || IsElement(ancestor, "body")
                 || (!positioned && (IsElement(ancestor, "td") || IsElement(ancestor, "th") || IsElement(ancestor, "table"))))
             {
@@ -1774,6 +1775,18 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 ClientLeft: clientLeft,
                 ClientTop: clientTop);
             return true;
+        }
+        // CSSOM View exposes overflow dimensions even without a scrolling box.
+        if (BoxByElement.TryGetValue(element, out var target) && target.Children.Count > 0 && target is not InlineBox)
+        {
+            var width = Math.Max(0, target.Frame.Width - target.Border.Horizontal);
+            var height = Math.Max(0, target.Frame.Height - target.Border.Vertical);
+            var size = ScrollOverflowMeasurer.OverflowSize(target, width, height);
+            if (size.Width > width || size.Height > height)
+            {
+                metrics = new ScrollMetrics(0, 0, size.Width, size.Height, width, height, target.Border.Left, target.Border.Top);
+                return true;
+            }
         }
         metrics = default;
         return false;
@@ -2174,6 +2187,23 @@ internal sealed class BoxLayoutHost : ILayoutHost
             }
 
             var transformBox = hasBox ? BoxTransform.Context(box!, computed) : (TransformContext?)null;
+            if (!hasBox && propertyName is "transform" or "transform-origin" && element is Dom.Svg.SvgElement)
+            {
+                if (computed.Get(PropertyId.TransformBox) is CssKeyword { Name: "fill-box" or "content-box" })
+                {
+                    if (GetSvgGeometry(element, Dom.Svg.SvgGeometryQuery.Graphics) is { } geometry)
+                    {
+                        var bounds = geometry.BoundingBox;
+                        transformBox = new TransformContext(bounds.Width, bounds.Height);
+                    }
+                }
+                else if (computed.Get(PropertyId.TransformBox) is CssKeyword { Name: "view-box" }
+                    && SvgViewportSize(element) is { } viewport)
+                {
+                    transformBox = new TransformContext(viewport.Width, viewport.Height);
+                }
+            }
+
             return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element), transformBox,
                 generatesBox: hasBox || (computed.Get(PropertyId.Display) is not CssKeyword { Name: "contents" } && !IsInDisplayNoneSubtree(element, computed)));
         }

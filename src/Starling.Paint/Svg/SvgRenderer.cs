@@ -72,7 +72,7 @@ internal static partial class SvgRenderer
         }
 
         // A point is mapped by the local transform first, so for row-vector matrices it composes on the left.
-        var transform = LocalTransform(node, ctx.Viewport) * parentTransform;
+        var transform = LocalTransform(node, ctx.Viewport, style) * parentTransform;
 
         var savedClip = ctx.ClipDevice;
         PushClipPath(node, transform, ctx);
@@ -198,25 +198,45 @@ internal static partial class SvgRenderer
     }
 
     /// <summary>
-    /// CSS Transforms 1 §7: the element's local transform about its
-    /// <c>transform-origin</c>, which defaults to 0 0 for SVG elements, in its
-    /// <c>transform-box</c> reference box.
+    /// CSS Transforms 1 §7 and CSS Transforms 2 §6: the element's local
+    /// transform from its individual <c>translate</c>, <c>rotate</c> and
+    /// <c>scale</c> properties and its <c>transform</c> list or attribute,
+    /// about <c>transform-origin</c> in its <c>transform-box</c> reference box.
     /// </summary>
-    internal static Matrix3x2 LocalTransform(SvgNode node, Vector2 viewport)
+    internal static Matrix3x2 LocalTransform(SvgNode node, Vector2 viewport, SvgStyle? style)
     {
-        RectangleF? reference = null;
-        TransformMatrix local;
+        var hasIndividual = node.Translate is not null || node.Rotate is not null || node.Scale is not null;
+        if (node.Transform is SvgTransform.None && !hasIndividual)
+        {
+            return Matrix3x2.Identity;
+        }
+
+        var box = ReferenceBox(node, viewport, style);
+        var context = new TransformContext(box.Width, box.Height);
+        var local = TransformMatrix.Identity;
+        if (node.Translate is { } translate)
+        {
+            local = local.Multiply(translate.ToMatrix(context));
+        }
+
+        if (node.Rotate is { } rotate)
+        {
+            local = local.Multiply(rotate.ToMatrix());
+        }
+
+        if (node.Scale is { } scale)
+        {
+            local = local.Multiply(scale.ToMatrix());
+        }
+
         switch (node.Transform)
         {
             case SvgTransform.Css { List: var list }:
-                reference = ReferenceBox(node, viewport);
-                local = list.ToMatrix(new TransformContext(reference.Value.Width, reference.Value.Height));
+                local = local.Multiply(list.ToMatrix(context));
                 break;
             case SvgTransform.Attribute { Matrix: var matrix }:
-                local = matrix;
+                local = local.Multiply(matrix);
                 break;
-            default:
-                return Matrix3x2.Identity;
         }
 
         if (local.IsIdentity)
@@ -224,17 +244,91 @@ internal static partial class SvgRenderer
             return Matrix3x2.Identity;
         }
 
-        var box = reference ?? ReferenceBox(node, viewport);
         var (originX, originY, _) = node.TransformOrigin is null ? (0d, 0d, 0d) : TransformOrigin.Resolve(node.TransformOrigin, box.Width, box.Height);
-        return SvgElementTransform.About(local, box.X + originX, box.Y + originY);
+        local = local.About(box.X + originX, box.Y + originY);
+        if (!local.Is2D && node.Parent?.Perspective is { } perspective)
+        {
+            var (x, y, _) = TransformOrigin.Resolve(perspective.Origin, viewport.X, viewport.Y);
+            var projected = TransformMatrix.Perspective(perspective.Depth).About(x, y).Multiply(local);
+            // The SVG raster path can represent a projected plane only at constant depth.
+            if (projected.IsAffineOnPlane && projected.M44 > 0)
+            {
+                local = projected;
+            }
+        }
+
+        return SvgElementTransform.ToRaster(local);
     }
 
     /// <summary>The <c>transform-box</c> reference box in user space: the
-    /// nearest viewport, or the object bounding box without the stroke.</summary>
-    private static RectangleF ReferenceBox(SvgNode node, Vector2 viewport)
-        => node.TransformBoxIsObject
-            ? ObjectBoundingBox(node, viewport, depth: 0) ?? RectangleF.Empty
-            : new RectangleF(0, 0, viewport.X, viewport.Y);
+    /// nearest viewport, the object bounding box, or the stroke bounding box.</summary>
+    private static RectangleF ReferenceBox(SvgNode node, Vector2 viewport, SvgStyle? style)
+        => node.TransformBox switch
+        {
+            SvgTransformBox.FillBox => ObjectBoundingBox(node, viewport, depth: 0) ?? RectangleF.Empty,
+            SvgTransformBox.StrokeBox => StrokeBoundingBox(node, viewport, style, depth: 0) ?? RectangleF.Empty,
+            _ => new RectangleF(0, 0, viewport.X, viewport.Y),
+        };
+
+    /// <summary>
+    /// SVG 2 stroke bounding box: a shape's geometry and stroke outline, or for
+    /// a container the union of its children's stroke boxes after their
+    /// transforms.
+    /// </summary>
+    private static RectangleF? StrokeBoundingBox(SvgNode node, Vector2 viewport, SvgStyle? style, int depth)
+    {
+        if (node is SvgNode.Shape shape)
+        {
+            if (shape.PathFor(viewport) is not { } path)
+            {
+                return ObjectBoundingBox(node, viewport, depth);
+            }
+
+            var bounds = path.Bounds;
+            var stroke = style is not null
+                ? (Width: style.StrokeWidth, Has: style.Stroke is not null || style.StrokeRef is not null)
+                : (Width: node.Declared.StrokeWidth ?? 1f, Has: node.Declared.Stroke is not null);
+            if (node.NonScalingStroke || style?.NonScalingStroke == true)
+            {
+                stroke = default;
+            }
+
+            if (stroke.Has && stroke.Width > 0)
+            {
+                bounds = Pad(bounds, stroke.Width / 2f);
+            }
+
+            return bounds;
+        }
+
+        if (depth > MaxBoundingBoxDepth
+            || node is not (SvgNode.Group { Kind: SvgGroupKind.G or SvgGroupKind.Anchor or SvgGroupKind.Switch } or SvgNode.OuterSvg or SvgNode.Viewport))
+        {
+            return node is SvgNode.Image or SvgNode.Text ? ObjectBoundingBox(node, viewport, depth) : null;
+        }
+
+        var childSize = node is SvgNode.Viewport container ? container.UserSize(viewport) : viewport;
+        RectangleF? union = null;
+        foreach (var child in node.Children)
+        {
+            var childStyle = style is not null ? child.StyleUnder(style) : null;
+            if (StrokeBoundingBox(child, childSize, childStyle, depth + 1) is not { } bounds)
+            {
+                continue;
+            }
+
+            var transform = LocalTransform(child, childSize, childStyle);
+            if (child is SvgNode.Viewport nested)
+            {
+                transform = NestedViewport(nested, childSize) * transform;
+            }
+
+            var mapped = TransformBounds(bounds, transform);
+            union = union is { } u ? RectangleF.Union(u, mapped) : mapped;
+        }
+
+        return union;
+    }
 
     /// <summary>
     /// SVG 2 §8.10 object bounding box: a shape's geometry bounds, or for a
@@ -279,7 +373,7 @@ internal static partial class SvgRenderer
                 continue;
             }
 
-            var transform = LocalTransform(child, childSize);
+            var transform = LocalTransform(child, childSize, style: null);
             if (child is SvgNode.Viewport nested)
             {
                 transform = NestedViewport(nested, childSize) * transform;
@@ -1083,13 +1177,27 @@ internal static partial class SvgRenderer
             {
                 // The outline moves to device space, where the width is host units at the device scale.
                 SaveClipped(canvas, new DrawingOptions(), ctx);
-                canvas.Draw(BuildPen(stroke, style, style.StrokeWidth * ctx.HostScale), path.Transform(To4x4(transform)));
+                var devicePath = path.Transform(To4x4(transform));
+                var deviceWidth = style.StrokeWidth * ctx.HostScale;
+                var deviceJoins = DashJoinPath(devicePath, style, deviceWidth);
+                canvas.Draw(BuildPen(stroke, style, deviceWidth), devicePath);
+                if (deviceJoins is not null)
+                {
+                    canvas.Fill(Brushes.Solid(stroke), deviceJoins);
+                }
+
                 canvas.Restore();
             }
             else
             {
+                var joins = DashJoinPath(path, style, style.StrokeWidth);
                 SaveClipped(canvas, new DrawingOptions { Transform = To4x4(transform) }, ctx);
                 canvas.Draw(BuildPen(stroke, style, style.StrokeWidth), path);
+                if (joins is not null)
+                {
+                    canvas.Fill(Brushes.Solid(stroke), joins);
+                }
+
                 canvas.Restore();
             }
         }
@@ -1130,6 +1238,162 @@ internal static partial class SvgRenderer
         }
 
         return new SolidPen(new PenOptions(color, width) { StrokeOptions = StrokeOptionsOf(style) });
+    }
+
+    /// <summary>
+    /// The join at the start vertex of each closed contour whose dash pattern
+    /// runs continuously across the closing segment. ImageSharp dashing splits
+    /// a closed contour into open dashes at its start, leaving the outer join
+    /// of the wrapping dash unpainted.
+    /// </summary>
+    private static IPath? DashJoinPath(IPath path, SvgStyle style, float width)
+    {
+        if (!(width > 0) || style.StrokeDashArray is not { Length: > 0 } dashes
+            || DashPattern(dashes, style.StrokeDashOffset) is not var (lengths, offset))
+        {
+            return null;
+        }
+
+        var total = 0f;
+        foreach (var length in lengths)
+        {
+            total += length;
+        }
+
+        if (!(total > 0))
+        {
+            return null;
+        }
+
+        PathBuilder? builder = null;
+        foreach (var simple in path.Flatten())
+        {
+            if (!simple.IsClosed)
+            {
+                continue;
+            }
+
+            var points = simple.Points.ToArray();
+            if (points.Length < 3)
+            {
+                continue;
+            }
+
+            var perimeter = 0f;
+            for (var i = 1; i < points.Length; i++)
+            {
+                perimeter += Vector2.Distance((Vector2)points[i - 1], (Vector2)points[i]);
+            }
+
+            perimeter += Vector2.Distance((Vector2)points[^1], (Vector2)points[0]);
+            if (!(perimeter > 0) || !IsDashOn(lengths, total, offset)
+                || !IsDashOn(lengths, total, offset + MathF.Max(0, perimeter - 0.001f)))
+            {
+                continue;
+            }
+
+            var origin = (Vector2)points[0];
+            var previous = points.Length - 1;
+            while (previous > 0 && Vector2.Distance((Vector2)points[previous], origin) < 1e-6f)
+            {
+                previous--;
+            }
+
+            var next = 1;
+            while (next < points.Length && Vector2.Distance((Vector2)points[next], origin) < 1e-6f)
+            {
+                next++;
+            }
+
+            if (previous <= 0 || next >= points.Length)
+            {
+                continue;
+            }
+
+            var incoming = Vector2.Normalize(origin - (Vector2)points[previous]);
+            var outgoing = Vector2.Normalize((Vector2)points[next] - origin);
+            var cross = (incoming.X * outgoing.Y) - (incoming.Y * outgoing.X);
+            if (MathF.Abs(cross) < 1e-6f)
+            {
+                continue;
+            }
+
+            var half = width / 2f;
+            var normalIn = new Vector2(-incoming.Y, incoming.X);
+            var normalOut = new Vector2(-outgoing.Y, outgoing.X);
+            var side = cross > 0 ? -1f : 1f;
+            var a = origin + (side * half * normalIn);
+            var b = origin + (side * half * normalOut);
+            builder ??= new PathBuilder();
+            builder.StartFigure();
+            builder.MoveTo(origin);
+            builder.LineTo(a);
+
+            switch (style.StrokeLineJoin)
+            {
+                case LineJoin.Round:
+                    var dot = Vector2.Dot(side * normalIn, side * normalOut);
+                    var sweep = MathF.Atan2(cross, dot);
+                    var steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(sweep) / (MathF.PI / 8f)));
+                    for (var i = 1; i < steps; i++)
+                    {
+                        var angle = sweep * i / steps;
+                        var cos = MathF.Cos(angle);
+                        var sin = MathF.Sin(angle);
+                        var dir = side * normalIn;
+                        var rotated = new Vector2((dir.X * cos) - (dir.Y * sin), (dir.X * sin) + (dir.Y * cos));
+                        builder.LineTo(origin + (half * rotated));
+                    }
+
+                    break;
+                case LineJoin.Miter:
+                    var delta = b - a;
+                    var t = ((delta.X * outgoing.Y) - (delta.Y * outgoing.X)) / cross;
+                    var miter = a + (t * incoming);
+                    var limit = (float)Math.Max(1, style.StrokeMiterLimit) * half;
+                    if (float.IsFinite(t) && Vector2.Distance(miter, origin) <= limit + 1e-4f)
+                    {
+                        builder.LineTo(miter);
+                    }
+
+                    break;
+            }
+
+            builder.LineTo(b);
+            builder.CloseFigure();
+        }
+
+        return builder?.Build();
+    }
+
+    private static bool IsDashOn(float[] lengths, float total, float phase)
+    {
+        phase %= total;
+        if (phase < 0)
+        {
+            phase += total;
+        }
+
+        for (var i = 0; i < lengths.Length; i += 2)
+        {
+            if (phase < lengths[i])
+            {
+                return true;
+            }
+
+            phase -= lengths[i];
+            if (i + 1 < lengths.Length)
+            {
+                if (phase < lengths[i + 1])
+                {
+                    return false;
+                }
+
+                phase -= lengths[i + 1];
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1186,12 +1450,48 @@ internal static partial class SvgRenderer
     private static void FillWithPattern(DrawingCanvas canvas, IPath path, SvgNode.PaintServer.Pattern pattern, SvgStyle style, Matrix3x2 transform,
         SvgRenderContext ctx)
     {
-        if (PatternTile(path, pattern, transform, ctx) is not { } tileInfo)
+        if (ctx.RefDepth >= MaxRefDepth || pattern.Width is not > 0 || pattern.Height is not > 0)
         {
             return;
         }
 
-        var (tilePxW, tilePxH, tileTransform) = tileInfo;
+        var obb = pattern.BoundingBoxUnits;
+        RectangleF bbox = obb ? GetPathBounds(path) : default;
+        float tileW = pattern.Width.Value * (obb ? bbox.Width : 1);
+        float tileH = pattern.Height.Value * (obb ? bbox.Height : 1);
+        if (!(tileW > 0) || !(tileH > 0))
+        {
+            return;
+        }
+
+        float patternX = pattern.X ?? 0;
+        float patternY = pattern.Y ?? 0;
+        if (obb)
+        {
+            patternX = bbox.X + (patternX * bbox.Width);
+            patternY = bbox.Y + (patternY * bbox.Height);
+        }
+
+        var patternTransform = pattern.PatternTransform is { } patternMatrix
+            ? SvgElementTransform.ToRaster(patternMatrix) : Matrix3x2.Identity;
+        var patternToDevice = patternTransform * transform;
+        if (!Matrix3x2.Invert(patternToDevice, out _))
+        {
+            return;
+        }
+
+        float scaleX = MathF.Sqrt((patternToDevice.M11 * patternToDevice.M11) + (patternToDevice.M12 * patternToDevice.M12));
+        float scaleY = MathF.Sqrt((patternToDevice.M21 * patternToDevice.M21) + (patternToDevice.M22 * patternToDevice.M22));
+        float scale = MathF.Max(scaleX, scaleY);
+        if (!(scale > 0) || !float.IsFinite(scale))
+        {
+            scale = 1f;
+        }
+
+        int tilePxW = Math.Clamp((int)MathF.Ceiling(tileW * scale), 1, MaxTileDimension);
+        int tilePxH = Math.Clamp((int)MathF.Ceiling(tileH * scale), 1, MaxTileDimension);
+        var tileTransform = Matrix3x2.CreateTranslation(-patternX, -patternY)
+            * Matrix3x2.CreateScale(tilePxW / tileW, tilePxH / tileH);
         var contentStyle = new SvgStyle { CurrentColor = style.CurrentColor };
 
         // The brush samples the tile after this returns, so it lives until the draw ends.
@@ -1204,19 +1504,23 @@ internal static partial class SvgRenderer
 
         ctx.RefDepth++;
         ctx.Indirect++;
+        var savedClip = ctx.ClipDevice;
+        ctx.ClipDevice = null;
         try
         {
             tile.Mutate(c => c.Paint(tileCanvas => RenderChildren(tileCanvas, pattern, contentStyle, tileTransform, ctx)));
         }
         finally
         {
+            ctx.ClipDevice = savedClip;
             ctx.Indirect--;
             ctx.RefDepth--;
             ctx.ActiveRefs.Remove(pattern);
         }
 
+        var brush = new SvgPatternBrush(tile, patternToDevice, new Vector2(patternX, patternY), new Vector2(tileW, tileH));
         SaveClipped(canvas, new DrawingOptions { IntersectionRule = style.FillEvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero }, ctx);
-        canvas.Fill(new ImageBrush<Rgba32>(tile), path.Transform(To4x4(transform)));
+        canvas.Fill(brush, path.Transform(To4x4(transform)));
         canvas.Restore();
     }
 

@@ -165,6 +165,8 @@ internal static class SvgNodeAttributes
                 pattern.Y = SvgLength.ParseNumber(attr("y"));
                 pattern.Width = SvgLength.ParseNumber(attr("width"));
                 pattern.Height = SvgLength.ParseNumber(attr("height"));
+                pattern.PatternTransform = attr("patternTransform") is { } patternTransform
+                    ? SvgElementTransform.ParseAttribute(patternTransform) : null;
                 break;
             case SvgNode.Stop stop:
                 stop.Offset = StopOffset(attr("offset"));

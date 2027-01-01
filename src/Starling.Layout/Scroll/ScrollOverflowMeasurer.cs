@@ -330,6 +330,19 @@ internal static class ScrollOverflowMeasurer
             return;
         }
 
+        var (rangeX, rangeY) = MeasureRanges(box, portW, portH, cacheableInterior, trustCaches, transforms);
+        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
+    }
+
+    internal static Size OverflowSize(Box.Box box, double width, double height)
+    {
+        var (x, y) = MeasureRanges(box, width, height, false, false, LayoutStyles);
+        return new Size(width + x.Length, height + y.Length);
+    }
+
+    private static (ScrollRange X, ScrollRange Y) MeasureRanges(Box.Box box, double portW, double portH,
+        bool cacheableInterior, bool trustCaches, Compositor.TransformInputs transforms)
+    {
         // Children frames are in the container's content-box space; the
         // overflow rect is measured from the padding-box origin, which is
         // (Padding.Left, Padding.Top) above/left of the content origin.
@@ -351,6 +364,11 @@ internal static class ScrollOverflowMeasurer
                 right = Math.Max(right, child.Frame.Right + child.Margin.Right + box.Padding.Horizontal);
                 bottom = Math.Max(bottom, child.Frame.Bottom + end + box.Padding.Vertical);
             }
+        }
+
+        if (box.Style?.Get(PropertyId.Perspective) is CssLength)
+        {
+            AddPerspectiveOverhang(box, portW, portH, transforms, ref right, ref bottom);
         }
 
         // CSS Overflow 3 §2.2: the scrollable overflow rectangle always
@@ -376,7 +394,7 @@ internal static class ScrollOverflowMeasurer
         {
             rangeY = ScrollRange.None;
         }
-        store.RecordGeometry(box.Element!, portW, portH, rangeX, rangeY, BarAxes(box));
+        return (rangeX, rangeY);
     }
 
     private static ScrollbarAxes BarAxes(Box.Box box)
@@ -689,6 +707,73 @@ internal static class ScrollOverflowMeasurer
         if (b > bottom)
         {
             bottom = b;
+        }
+    }
+
+    /// <summary>
+    /// A perspective-projected child whose scroll rate is negative moves in
+    /// the opposite direction to scrolling, so its overhang before the scroll
+    /// origin is reached from the opposite end. The rate of a point is
+    /// negative when its homogeneous weight before and after the parent's
+    /// perspective has opposite signs.
+    /// </summary>
+    private static void AddPerspectiveOverhang(
+        Box.Box box, double portW, double portH, Compositor.TransformInputs transforms,
+        ref double right, ref double bottom)
+    {
+        var cdx = box.Padding.Left;
+        var cdy = box.Padding.Top;
+        foreach (var child in box.Children)
+        {
+            if (Compositor.BoxTransform.TryGetPerspectiveProjection(child, transforms, out var own, out var projected) is false)
+            {
+                continue;
+            }
+
+            var (extentRight, extentBottom) = SubtreeExtent(child, cacheable: false, trustCaches: false, transforms);
+            if (double.IsNegativeInfinity(extentRight))
+            {
+                continue;
+            }
+
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+            for (var corner = 0; corner < 4; corner++)
+            {
+                var cx = (corner & 1) == 0 ? 0 : extentRight;
+                var cy = (corner & 2) == 0 ? 0 : extentBottom;
+                var (x, y, w) = projected.ProjectPoint(cx, cy);
+                if (w == 0 || !double.IsFinite(x) || !double.IsFinite(y))
+                {
+                    minX = double.PositiveInfinity;
+                    break;
+                }
+
+                var ownW = (own.M14 * cx) + (own.M24 * cy) + own.M44;
+                if (!(ownW * w < 0))
+                {
+                    continue;
+                }
+
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+            }
+
+            if (double.IsPositiveInfinity(minX))
+            {
+                continue;
+            }
+
+            var left = cdx + child.Frame.X + minX;
+            var top = cdy + child.Frame.Y + minY;
+            if (top < 0)
+            {
+                bottom = Math.Max(bottom, portH - top);
+            }
+
+            if (left < 0)
+            {
+                right = Math.Max(right, portW - left);
+            }
         }
     }
 

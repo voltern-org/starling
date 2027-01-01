@@ -4,6 +4,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Tokenizer;
+using Starling.Css.Transforms;
 using Starling.Css.Values;
 
 namespace Starling.Css.Cssom;
@@ -324,6 +325,13 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             text = SerializeComponentValues(declared, normalized);
         }
         text = PropertyRegistry.CssWideKeyword(declaration.Value) ?? CalculationText.Specified(declaration.Value) ?? text;
+        if (!PropertyRegistry.IsCssWideKeyword(text)
+            && !CssValueParser.ContainsSubstitutionFunction(declaration.Value)
+            && name is "transform" or "translate" or "scale" or "rotate" or "transform-origin" or "perspective-origin" or "perspective"
+            && TransformParser.CanonicalizeSpecified(declared, text) is { } transformText)
+        {
+            text = transformText;
+        }
         if ((name is "list-style-type" or "counter-reset" or "counter-set" or "counter-increment"
                 || name == "content" && CounterValues.HasCounter(declaration.Value))
             && !PropertyRegistry.IsCssWideKeyword(text)
@@ -477,6 +485,7 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             {
                 var specified = id switch
                 {
+                    _ when name is "inset-inline" or "inset-block" && value is CssNumber { Value: 0 } => "0px",
                     PropertyId.TextDecorationColor or PropertyId.TextEmphasisColor when colorName is not null => colorName,
                     PropertyId.FontFamily when value is not CssPendingSubstitution => FontFamilyValueParser.Serialize(value),
                     _ when name == "font" && value is CssCalc calculation => CalculationText.SpecifiedFontTerm(calculation),
@@ -509,6 +518,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
             return new Source(written, name, text, [.. longhands]);
         }
 
+        if (name is "inset-inline" or "inset-block" && (longhands[0].Value is CssNumber || longhands[1].Value is CssNumber))
+        {
+            text = $"{longhands[0].Text} {longhands[1].Text}";
+        }
         if (name == "list-style" && !PropertyRegistry.IsCssWideKeyword(longhands[0].Text))
         {
             text = ShorthandSerializer.ListStyle(longhands[0].Text, longhands[1].Text, longhands[2].Text);

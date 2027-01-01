@@ -108,6 +108,9 @@ public sealed partial class DisplayListBuilder
     // its parent's.
     private ThreeDContext? _threeD;
 
+    // The matrix of the plane whose items are being painted, or null outside a context.
+    private TransformMatrix? _paintPlaneMatrix;
+
     public DisplayListBuilder() : this(CancellationToken.None) { }
 
     public DisplayListBuilder(CancellationToken abort)
@@ -339,15 +342,17 @@ public sealed partial class DisplayListBuilder
         // coordinates. A matrix that stays affine on the box's plane is a
         // vector transform bracket; a perspective map needs a warped layer.
         var transformInputs = _transformInputs;
+        var backfaceHidden = BoxTransform.IsBackFaceHidden(box, transformInputs);
+        var hiddenByFlatBackFace = HiddenByFlatBackFace(box);
         var patches = _patches is { } recorder && recorder.Records(box) ? recorder : null;
-        if (patches is not null && (_threeD is not null || BoxTransform.IsBackFaceHidden(box, transformInputs)
+        if (patches is not null && (_threeD is not null || backfaceHidden || hiddenByFlatBackFace
             || BoxTransform.EstablishesThreeDContext(box, transformInputs)))
         {
             patches.Refuse();
             patches = null;
         }
 
-        if (BoxTransform.IsBackFaceHidden(box, transformInputs))
+        if (hiddenByFlatBackFace)
         {
             return false;
         }
@@ -369,11 +374,17 @@ public sealed partial class DisplayListBuilder
         TransformMatrix? planeMatrix = null;
         if (BoxTransform.TryGetMatrix(box, transformInputs, frameX, frameY) is { } effective)
         {
-            if (!effective.IsAffineOnPlane)
+            if (!effective.TryInvert(out _))
+            {
+                patches?.Refuse();
+                return false;
+            }
+
+            if (!TryAffineOnPlane(effective, out var affine))
             {
                 planeMatrix = effective;
             }
-            else if (effective.ToAffineOnPlane() is { IsIdentity: false } affine)
+            else if (!affine.IsIdentity)
             {
                 transformMatrix = affine;
             }
@@ -431,7 +442,7 @@ public sealed partial class DisplayListBuilder
                 plane.Add(new PushFilter(borderBox, filterFns));
             }
 
-            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
+            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images, skipSelf: backfaceHidden);
             _unisolatedBlendGroups = blendsBefore;
             if (filterFns is not null)
             {
@@ -485,7 +496,7 @@ public sealed partial class DisplayListBuilder
             if (transformed || clips is null || HasNonOpacityFilter(filterFns))
             {
                 open = SwitchClips(list, open, clips);
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: null, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: null, styleOverride, images, skipSelf: backfaceHidden);
             }
             else
             {
@@ -493,7 +504,7 @@ public sealed partial class DisplayListBuilder
                 open = SwitchClips(list, open, outside);
                 SwitchClips(scratch, outside, inside);
                 var opened = scratch.Items.Count;
-                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: inside, styleOverride, images);
+                PaintBoxAndChildren(box, scratch, frameX, frameY, composed, subtreeCull, openClips: inside, styleOverride, images, skipSelf: backfaceHidden);
                 if (scratch.Items.Count == opened)
                 {
                     scratch.TruncateTo(0);
@@ -567,7 +578,7 @@ public sealed partial class DisplayListBuilder
         var start = list.Items.Count;
         var escapedBefore = _escapedOpenClips;
         _escapedOpenClips = false;
-        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, clips, styleOverride, images);
+        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, clips, styleOverride, images, skipSelf: backfaceHidden);
         if (_unisolatedBlendGroups > blendsBefore && !ReferenceEquals(box, _root))
         {
             // A group cannot hold a descendant that closed brackets opened
@@ -580,7 +591,7 @@ public sealed partial class DisplayListBuilder
                 open = SwitchClips(list, openBefore, outside);
                 start = list.Items.Count;
                 SwitchClips(list, outside, inside);
-                PaintBoxAndChildren(box, list, frameX, frameY, current, cull, inside, styleOverride, images);
+                PaintBoxAndChildren(box, list, frameX, frameY, current, cull, inside, styleOverride, images, skipSelf: backfaceHidden);
                 SwitchClips(list, inside, outside);
             }
 
@@ -653,6 +664,48 @@ public sealed partial class DisplayListBuilder
             };
     }
 
+    // A backface-hidden flat box hides its whole flattened subtree, while a
+    // preserve-3d box hides only its own face and leaves descendants to their
+    // own backface-visibility. This walks ancestors because positioned and
+    // fixed descendants paint outside their parent's paint step.
+    private bool HiddenByFlatBackFace(Box box)
+    {
+        for (var current = box; current is not null; current = current.Parent)
+        {
+            if (BoxTransform.IsBackFaceHidden(current, _transformInputs)
+                && !BoxTransform.UsesPreserveThreeD(current, _transformInputs))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A rotation whose sine is zero still multiplies a tiny floating error
+    // into the perspective term, so the plane stays affine within this bound.
+    private static bool TryAffineOnPlane(in TransformMatrix matrix, out Matrix2D affine)
+    {
+        const double Tolerance = 1e-12;
+        if (Math.Abs(matrix.M14) > Tolerance || Math.Abs(matrix.M24) > Tolerance
+            || matrix.M44 == 0 || !double.IsFinite(matrix.M44))
+        {
+            affine = default;
+            return false;
+        }
+
+        affine = new Matrix2D(
+            matrix.M11 / matrix.M44,
+            matrix.M12 / matrix.M44,
+            matrix.M21 / matrix.M44,
+            matrix.M22 / matrix.M44,
+            matrix.M41 / matrix.M44,
+            matrix.M42 / matrix.M44);
+        return double.IsFinite(affine.A) && double.IsFinite(affine.B)
+            && double.IsFinite(affine.C) && double.IsFinite(affine.D)
+            && double.IsFinite(affine.E) && double.IsFinite(affine.F);
+    }
+
     /// <summary>
     /// CSS Transforms 2 §6: paints a 3D rendering context rooted at
     /// <paramref name="root"/>. The root and each box that takes part paint
@@ -670,7 +723,8 @@ public sealed partial class DisplayListBuilder
         {
             var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
             context.Members[root] = rootMatrix;
-            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, clips: [], planes, styleOverride, images);
+            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, clips: [], planes, styleOverride, images,
+                hideSelf: BoxTransform.IsBackFaceHidden(root, inputs));
         }
         finally
         {
@@ -694,6 +748,25 @@ public sealed partial class DisplayListBuilder
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
             var (matrix, _, items, _) = planes[index];
+            // A whole affine plane paints through the native 2D transform
+            // instead of a resampled layer, which keeps its edges as crisp as
+            // a flat transformed box.
+            if (clip is null && TryAffineOnPlane(matrix, out var affine) && matrix.M44 > 0)
+            {
+                if (Math.Abs((affine.A * affine.D) - (affine.B * affine.C)) <= 1e-12)
+                {
+                    continue;
+                }
+
+                list.Add(new PushTransform(affine));
+                foreach (var item in items)
+                {
+                    list.Add(item);
+                }
+
+                list.Add(PopTransform.Instance);
+                continue;
+            }
 
             // Every piece carries the plane's items, so each is complete on
             // its own; the shared layer lets a render rasterize them once.
@@ -717,10 +790,10 @@ public sealed partial class DisplayListBuilder
     /// planes that take part through it.
     /// </summary>
     private void PaintPlaneTree(ThreeDContext context, Box box, double frameX, double frameY, TransformMatrix matrix,
-        IReadOnlyList<ThreeDOverflowClip> clips, List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+        IReadOnlyList<ThreeDOverflowClip> clips, List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, bool hideSelf)
     {
         var first = context.Pending.Count;
-        PaintPlane(box, frameX, frameY, matrix, clips, planes, styleOverride, images);
+        PaintPlane(box, frameX, frameY, matrix, clips, planes, styleOverride, images, hideSelf);
         var queued = context.Pending.GetRange(first, context.Pending.Count - first);
         context.Pending.RemoveRange(first, queued.Count);
         if (queued.Count == 0)
@@ -742,7 +815,8 @@ public sealed partial class DisplayListBuilder
                 context.Members[child] = childMatrix;
             }
 
-            PaintPlaneTree(context, child, x, y, childMatrix, clips, planes, styleOverride, images);
+            PaintPlaneTree(context, child, x, y, childMatrix, clips, planes, styleOverride, images,
+                hideSelf: BoxTransform.IsBackFaceHidden(child, inputs));
         }
     }
 
@@ -755,7 +829,7 @@ public sealed partial class DisplayListBuilder
     /// context but uses flat keeps its own filter and opacity group.
     /// </summary>
     private void PaintPlane(Box box, double frameX, double frameY, TransformMatrix matrix, IReadOnlyList<ThreeDOverflowClip> clips,
-        List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+        List<ContextPlane> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, bool hideSelf)
     {
         var opacity = EffectiveOpacity(box, styleOverride);
         if (opacity <= 0)
@@ -778,7 +852,17 @@ public sealed partial class DisplayListBuilder
         }
 
         var blendsBefore = _unisolatedBlendGroups;
-        PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images);
+        var outerPlane = _paintPlaneMatrix;
+        _paintPlaneMatrix = matrix;
+        try
+        {
+            PaintBoxAndChildren(box, plane, frameX, frameY, Matrix2D.Identity, cull: null, openClips: null, styleOverride, images, skipSelf: hideSelf);
+        }
+        finally
+        {
+            _paintPlaneMatrix = outerPlane;
+        }
+
         _unisolatedBlendGroups = blendsBefore;
         if (filterFns is not null)
         {
@@ -892,6 +976,11 @@ public sealed partial class DisplayListBuilder
     /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
     private void PaintOwnContent(PaintStepKind kind, Box box, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
+        if (BoxTransform.IsBackFaceHidden(box, _transformInputs) || HiddenByFlatBackFace(box))
+        {
+            return;
+        }
+
         if (kind is PaintStepKind.CollapsedTableBorders)
         {
             EmitCollapsedTableBorders(box, list, state, styleOverride);
@@ -1415,7 +1504,7 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, ClipFrame? openClips, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, bool skipSelf = false)
     {
         // Backgrounds and borders for box-bearing boxes. Only BlockContainer
         // qualifies unconditionally; InlineBox qualifies only when it is an
@@ -1436,7 +1525,7 @@ public sealed partial class DisplayListBuilder
         // takes part in layout. It is inherited, but a descendant may flip back
         // to `visible`, so we suppress only THIS box's own painting and always
         // recurse into children.
-        var selfVisible = IsSelfVisible(box, styleOverride);
+        var selfVisible = !skipSelf && IsSelfVisible(box, styleOverride);
 
         var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
         var paintsBox = selfVisible
@@ -2341,7 +2430,23 @@ public sealed partial class DisplayListBuilder
         var rightStyle = ReadBorderSideStyle(style, PropertyId.BorderRightStyle);
         var bottomStyle = ReadBorderSideStyle(style, PropertyId.BorderBottomStyle);
         var leftStyle = ReadBorderSideStyle(style, PropertyId.BorderLeftStyle);
-        if ((top > 0 && topStyle is not (BorderSideStyle.Solid or BorderSideStyle.None))
+        var topWidth = topStyle == BorderSideStyle.None ? 0 : top;
+        var rightWidth = rightStyle == BorderSideStyle.None ? 0 : right;
+        var bottomWidth = bottomStyle == BorderSideStyle.None ? 0 : bottom;
+        var leftWidth = leftStyle == BorderSideStyle.None ? 0 : left;
+        var topPainted = topWidth > 0 && topColor.A > 0;
+        var rightPainted = rightWidth > 0 && rightColor.A > 0;
+        var bottomPainted = bottomWidth > 0 && bottomColor.A > 0;
+        var leftPainted = leftWidth > 0 && leftColor.A > 0;
+        static bool Bevel(bool firstPainted, bool secondPainted, double firstWidth, double secondWidth)
+            => (firstPainted || secondPainted) && (!firstPainted || !secondPainted || firstWidth != secondWidth);
+        var beveled = radii.IsZero
+            && (Bevel(topPainted, rightPainted, topWidth, rightWidth)
+                || Bevel(rightPainted, bottomPainted, rightWidth, bottomWidth)
+                || Bevel(bottomPainted, leftPainted, bottomWidth, leftWidth)
+                || Bevel(leftPainted, topPainted, leftWidth, topWidth));
+        if (beveled
+            || (top > 0 && topStyle is not (BorderSideStyle.Solid or BorderSideStyle.None))
             || (right > 0 && rightStyle is not (BorderSideStyle.Solid or BorderSideStyle.None))
             || (bottom > 0 && bottomStyle is not (BorderSideStyle.Solid or BorderSideStyle.None))
             || (left > 0 && leftStyle is not (BorderSideStyle.Solid or BorderSideStyle.None)))
@@ -2349,10 +2454,7 @@ public sealed partial class DisplayListBuilder
             var borderBox = bounds;
             Emit(list, new DrawBorderSides(
                 borderBox, radii,
-                topStyle == BorderSideStyle.None ? 0 : top,
-                rightStyle == BorderSideStyle.None ? 0 : right,
-                bottomStyle == BorderSideStyle.None ? 0 : bottom,
-                leftStyle == BorderSideStyle.None ? 0 : left,
+                topWidth, rightWidth, bottomWidth, leftWidth,
                 topColor, rightColor, bottomColor, leftColor,
                 topStyle, rightStyle, bottomStyle, leftStyle), borderBox, current, cull);
             return;
@@ -3583,7 +3685,7 @@ public sealed partial class DisplayListBuilder
         switch (value)
         {
             case CssFunctionValue fn:
-                return ResolveFilterFunction(fn, currentColor) is { } single ? new[] { single } : null;
+                return ResolveFilterFunction(fn, currentColor) is { } single ? TrimNoOps([single]) : null;
             case CssValueList { Values.Count: > 0 } chain:
                 {
                     var resolved = new FilterFunction[chain.Values.Count];
@@ -3601,11 +3703,45 @@ public sealed partial class DisplayListBuilder
 
                         resolved[i] = one;
                     }
-                    return resolved;
+                    return TrimNoOps(resolved);
                 }
             default:
                 return null; // none / unset / url(#id)
         }
+    }
+
+    private static FilterFunction[]? TrimNoOps(FilterFunction[] functions)
+    {
+        var count = 0;
+        for (var i = 0; i < functions.Length; i++)
+        {
+            if (!functions[i].IsNoOp())
+            {
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        if (count == functions.Length)
+        {
+            return functions;
+        }
+
+        var kept = new FilterFunction[count];
+        var next = 0;
+        for (var i = 0; i < functions.Length; i++)
+        {
+            if (!functions[i].IsNoOp())
+            {
+                kept[next++] = functions[i];
+            }
+        }
+
+        return kept;
     }
 
     private static FilterFunction? ResolveFilterFunction(CssFunctionValue fn, CssColor currentColor)

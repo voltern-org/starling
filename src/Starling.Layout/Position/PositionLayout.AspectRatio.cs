@@ -51,8 +51,8 @@ internal sealed partial class PositionLayout
             return null;
         }
 
-        var (left, right) = (props.Left.Resolve(cb.Width), props.Right.Resolve(cb.Width));
-        var (top, bottom) = (props.Top.Resolve(cb.Height), props.Bottom.Resolve(cb.Height));
+        var (left, right) = ResolveInsets(props.Left, props.Right, cb.Width, x.Reversed);
+        var (top, bottom) = ResolveInsets(props.Top, props.Bottom, cb.Height, y.Reversed);
         var horizontal = box.Padding.Horizontal + box.Border.Horizontal;
         var vertical = box.Padding.Vertical + box.Border.Vertical;
         var availableWidth = Math.Max(0, cb.Width - (left ?? 0) - (right ?? 0) - box.Margin.Horizontal - horizontal);

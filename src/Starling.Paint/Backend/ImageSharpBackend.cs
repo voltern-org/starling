@@ -562,6 +562,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
                         continue;
                     }
 
+                    // Bilinear sampling fades an opaque plane one level
+                    // inside its edge; normalize near-opaque samples so the
+                    // layer's coverage rounding matches a direct fill.
+                    if (sample.W >= 1f - (2f / 255f))
+                    {
+                        sample *= 1f / sample.W;
+                    }
+
                     var straight = new Vector4(sample.X, sample.Y, sample.Z, 1) * (255f / sample.W);
                     row[x] = new Rgba32(
                         (byte)Math.Clamp(MathF.Round(straight.X), 0, 255),
@@ -924,8 +932,23 @@ internal sealed partial class ImageSharpBackend : IDisposable
         // A zero-size clip keeps the saved state balanced without a clip.
         if (pushClip.Bounds.Width > 0 && pushClip.Bounds.Height > 0)
         {
-            canvas.Clip(ClipOperation.Intersection, BuildClipPath(pushClip.Bounds, pushClip.Radii));
+            var bounds = pushClip.Radii.IsZero && composed.B == 0 && composed.C == 0 && composed.A > 0 && composed.D > 0
+                ? SnapClipBounds(pushClip.Bounds, composed, scale)
+                : pushClip.Bounds;
+            canvas.Clip(ClipOperation.Intersection, BuildClipPath(bounds, pushClip.Radii));
         }
+    }
+
+    // Overflow clips cover whole device pixels so a fractional clip edge does
+    // not fade the antialiased edge of content it only touches.
+    private static LayoutRect SnapClipBounds(LayoutRect bounds, Matrix2D composed, float scale)
+    {
+        var s = scale > 0 ? scale : 1f;
+        var left = (Math.Floor(((bounds.X * composed.A) + composed.E) * s) / s - composed.E) / composed.A;
+        var top = (Math.Floor(((bounds.Y * composed.D) + composed.F) * s) / s - composed.F) / composed.D;
+        var right = (Math.Ceiling(((bounds.Right * composed.A) + composed.E) * s) / s - composed.E) / composed.A;
+        var bottom = (Math.Ceiling(((bounds.Bottom * composed.D) + composed.F) * s) / s - composed.F) / composed.D;
+        return new LayoutRect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
     }
 
     /// <summary>
@@ -1065,7 +1088,10 @@ internal sealed partial class ImageSharpBackend : IDisposable
         }
 
         var brush = new BackgroundLayerBrush(item.Image, item.Tiling, BackgroundTiles, Caches.Partition, _resampler, area);
-        var path = item.Radii.IsZero ? ToRectPath(area) : BuildRoundedRectPath(area, item.Radii);
+        // Raster tiles meet device pixels. Gradients retain fractional coverage.
+        var path = item.Radii.IsZero && item.Image is BackgroundTileImage.Raster
+            ? ToSnappedLayoutRectPath(area, scale, current)
+            : BuildClipPath(area, item.Radii);
         FillTiled(canvas, brush, area, path, current, scale, target, pendingImageSources);
     }
 
@@ -1532,6 +1558,18 @@ internal sealed partial class ImageSharpBackend : IDisposable
         return Rectangle.FromLTRB(left, top, (int)Math.Ceiling(target.Right * scale), (int)Math.Ceiling(target.Bottom * scale));
     }
 
+    /// <summary>Grows <paramref name="bounds"/> to the enclosing device pixel grid.</summary>
+    private static LayoutRect SnapLayerBounds(LayoutRect bounds, float scale)
+    {
+        var s = scale > 0 ? scale : 1f;
+        var left = Math.Floor(bounds.X * (double)s);
+        var top = Math.Floor(bounds.Y * (double)s);
+        var right = Math.Ceiling(bounds.Right * (double)s);
+        var bottom = Math.Ceiling(bounds.Bottom * (double)s);
+        return new LayoutRect(left / (double)s, top / (double)s,
+            (right - left) / (double)s, (bottom - top) / (double)s);
+    }
+
     /// <summary>
     /// Finds the part of an offscreen layer that must be rasterized. The layer
     /// renders <paramref name="bounds"/> at <paramref name="px"/> x
@@ -1550,8 +1588,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
         py = 0;
         window = default;
         var aabb = TransformedAabb(bounds, current);
-        var fullW = Math.Max(1, Math.Ceiling(bounds.Width * scale));
-        var fullH = Math.Max(1, Math.Ceiling(bounds.Height * scale));
+        var fullW = Math.Max(1, Math.Ceiling((bounds.Width * scale) - 1e-4));
+        var fullH = Math.Max(1, Math.Ceiling((bounds.Height * scale) - 1e-4));
         if (bounds.Width <= 0 || bounds.Height <= 0 || !Intersects(aabb, target)
             || fullW > MaxLayerAxisPixels || fullH > MaxLayerAxisPixels)
         {
@@ -2266,6 +2304,21 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var paintBottom = bottomW > 0 && b.BottomStyle != BorderSideStyle.None && b.BottomColor.A > 0;
         var paintLeft = leftW > 0 && b.LeftStyle != BorderSideStyle.None && b.LeftColor.A > 0;
 
+        var uniformSolid = paintTop && paintRight && paintBottom && paintLeft
+            && topW == rightW && rightW == bottomW && bottomW == leftW
+            && b.TopColor == b.RightColor && b.RightColor == b.BottomColor && b.BottomColor == b.LeftColor;
+        if (b.Radii.IsZero && !uniformSolid
+            && b.TopStyle is BorderSideStyle.Solid or BorderSideStyle.None
+            && b.RightStyle is BorderSideStyle.Solid or BorderSideStyle.None
+            && b.BottomStyle is BorderSideStyle.Solid or BorderSideStyle.None
+            && b.LeftStyle is BorderSideStyle.Solid or BorderSideStyle.None)
+        {
+            DrawSolidSquareBorder(canvas, x, y, right, bottom, topW, rightW, bottomW, leftW,
+                paintTop, paintRight, paintBottom, paintLeft,
+                b.TopColor, b.RightColor, b.BottomColor, b.LeftColor);
+            return;
+        }
+
         if (paintTop)
         {
             var x0 = tlx > 0 ? x + tlx : x;
@@ -2314,6 +2367,121 @@ internal sealed partial class ImageSharpBackend : IDisposable
         {
             DrawSolidCornerArc(canvas, x + blx, bottom - bly, blx, bly, sx: -1f, sy: 1f, paintBottom, paintLeft, bottomW, leftW, b.BottomColor, b.LeftColor);
         }
+    }
+
+    /// <summary>
+    /// Paints square-cornered solid borders. Each side is the quadrilateral
+    /// between its outer edge and the inner border rectangle, so unequal or
+    /// transparent neighbours meet along the CSS diagonal instead of
+    /// overlapping as rectangles (CSS Backgrounds 3 §4.3).
+    /// </summary>
+    private static void DrawSolidSquareBorder(PathTarget canvas, float x, float y, float right, float bottom,
+        float topW, float rightW, float bottomW, float leftW,
+        bool paintTop, bool paintRight, bool paintBottom, bool paintLeft,
+        CssColor topColor, CssColor rightColor, CssColor bottomColor, CssColor leftColor)
+    {
+        var ix0 = x + leftW;
+        var ix1 = right - rightW;
+        var iy0 = y + topW;
+        var iy1 = bottom - bottomW;
+        if (ix1 < ix0)
+        {
+            var mid = (ix0 + ix1) / 2f;
+            ix0 = mid;
+            ix1 = mid;
+        }
+
+        if (iy1 < iy0)
+        {
+            var mid = (iy0 + iy1) / 2f;
+            iy0 = mid;
+            iy1 = mid;
+        }
+
+        if (!paintTop && !paintRight && !paintBottom && !paintLeft)
+        {
+            return;
+        }
+
+        var shared = paintTop ? topColor
+            : paintRight ? rightColor
+            : paintBottom ? bottomColor
+            : leftColor;
+        var sameColor = (!paintTop || topColor == shared)
+            && (!paintRight || rightColor == shared)
+            && (!paintBottom || bottomColor == shared)
+            && (!paintLeft || leftColor == shared);
+        if (sameColor)
+        {
+            var all = new PathBuilder();
+            AddSolidBorderSide(all, paintTop, paintRight, paintBottom, paintLeft,
+                x, y, right, bottom, ix0, iy0, ix1, iy1);
+            canvas.Fill(Brushes.Solid(ToColor(shared)), all.Build());
+            return;
+        }
+
+        void FillSide(CssColor color, int side)
+        {
+            var pb = new PathBuilder();
+            AddSolidBorderSide(pb, side == 0, side == 1, side == 2, side == 3,
+                x, y, right, bottom, ix0, iy0, ix1, iy1);
+            canvas.Fill(Brushes.Solid(ToColor(color)), pb.Build());
+        }
+
+        if (paintTop)
+        {
+            FillSide(topColor, 0);
+        }
+
+        if (paintRight)
+        {
+            FillSide(rightColor, 1);
+        }
+
+        if (paintBottom)
+        {
+            FillSide(bottomColor, 2);
+        }
+
+        if (paintLeft)
+        {
+            FillSide(leftColor, 3);
+        }
+    }
+
+    private static void AddSolidBorderSide(PathBuilder pb, bool top, bool right, bool bottom, bool left,
+        float x, float y, float outerRight, float outerBottom, float ix0, float iy0, float ix1, float iy1)
+    {
+        if (top)
+        {
+            AddPolygon(pb, (x, y), (outerRight, y), (ix1, iy0), (ix0, iy0));
+        }
+
+        if (right)
+        {
+            AddPolygon(pb, (outerRight, y), (outerRight, outerBottom), (ix1, iy1), (ix1, iy0));
+        }
+
+        if (bottom)
+        {
+            AddPolygon(pb, (outerRight, outerBottom), (x, outerBottom), (ix0, iy1), (ix1, iy1));
+        }
+
+        if (left)
+        {
+            AddPolygon(pb, (x, y), (ix0, iy0), (ix0, iy1), (x, outerBottom));
+        }
+    }
+
+    private static void AddPolygon(PathBuilder pb,
+        (float X, float Y) a, (float X, float Y) b, (float X, float Y) c, (float X, float Y) d)
+    {
+        pb.StartFigure();
+        pb.MoveTo(new PointF(a.X, a.Y));
+        pb.LineTo(new PointF(b.X, b.Y));
+        pb.LineTo(new PointF(c.X, c.Y));
+        pb.LineTo(new PointF(d.X, d.Y));
+        pb.CloseFigure();
     }
 
     /// <summary>
@@ -2506,6 +2674,9 @@ internal sealed partial class ImageSharpBackend : IDisposable
             bounds = DisplayItemBounds.UnionGroupBounds(items, start, end, pushFilter.Bounds);
             var pad = FilterFunction.HaloPadding(filters);
             bounds = new LayoutRect(bounds.X - pad, bounds.Y - pad, bounds.Width + 2 * pad, bounds.Height + 2 * pad);
+            // Pixel-align the layer so painting into it and blitting it back
+            // both map one CSS px to exactly scale device pixels.
+            bounds = SnapLayerBounds(bounds, scale);
 
             // The layer already crops the group to these bounds, so a group
             // that misses the target paints nothing: skip it with its children.

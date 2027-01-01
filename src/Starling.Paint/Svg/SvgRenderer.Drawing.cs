@@ -82,7 +82,7 @@ internal static partial class SvgRenderer
                 return;
             }
 
-            var transform = LocalTransform(node, ctx.Viewport) * placement;
+            var transform = LocalTransform(node, ctx.Viewport, style) * placement;
             var clip = ReferencedClip(node, ctx.Refs, ctx.Viewport,
                 node.ClipPathRef is null ? default : ObjectBoundingBox(node, ctx.Viewport, 0) ?? default, transform, ctx, 0);
             if (clip is ClipShape.Empty)

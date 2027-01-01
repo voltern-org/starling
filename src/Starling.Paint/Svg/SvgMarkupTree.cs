@@ -126,8 +126,11 @@ internal sealed class SvgMarkupTree : ISvgReferences
         string? Inline(string property) => StyleDeclaration(style, property) ?? attr(property);
         node.NonScalingStroke = Inline("vector-effect")?.Trim().Equals("non-scaling-stroke", StringComparison.OrdinalIgnoreCase) == true;
         node.Transform = Transform(StyleDeclaration(style, "transform"), attr("transform"));
-        node.TransformOrigin = SvgElementTransform.ParseValue(Inline("transform-origin"));
-        node.TransformBoxIsObject = IsObjectBox(Inline("transform-box"));
+        node.TransformOrigin = SvgElementTransform.ParseOrigin(Inline("transform-origin"));
+        node.TransformBox = TransformBoxOf(Inline("transform-box"));
+        node.Translate = TransformParser.AsTranslate(SvgElementTransform.ParseValue(StyleDeclaration(style, "translate")));
+        node.Rotate = TransformParser.AsRotate(SvgElementTransform.ParseValue(StyleDeclaration(style, "rotate")));
+        node.Scale = TransformParser.AsScale(SvgElementTransform.ParseValue(StyleDeclaration(style, "scale")));
         node.ClipPathRef = UrlReference(Inline("clip-path"));
         node.MaskRef = UrlReference(Inline("mask"));
         node.FilterRef = UrlReference(Inline("filter"));
@@ -166,10 +169,14 @@ internal sealed class SvgMarkupTree : ISvgReferences
         return matrix.IsIdentity ? SvgTransform.None.Instance : new SvgTransform.Attribute(matrix);
     }
 
-    /// <summary>True for a <c>transform-box</c> of the element's own geometry
-    /// rather than the nearest viewport.</summary>
-    internal static bool IsObjectBox(string? value)
-        => value?.Trim().ToLowerInvariant() is "fill-box" or "content-box" or "stroke-box" or "border-box";
+    /// <summary>The reference box a <c>transform-box</c> keyword selects for an SVG element.</summary>
+    internal static SvgTransformBox TransformBoxOf(string? value)
+        => value?.Trim().ToLowerInvariant() switch
+        {
+            "fill-box" or "content-box" => SvgTransformBox.FillBox,
+            "stroke-box" or "border-box" => SvgTransformBox.StrokeBox,
+            _ => SvgTransformBox.ViewBox,
+        };
 
     /// <summary>The fragment id of a <c>url(#id)</c>, or null.</summary>
     internal static string? UrlReference(string? value)

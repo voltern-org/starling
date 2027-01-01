@@ -33,8 +33,58 @@ internal readonly record struct Inset(CssValue? Value, Size? Viewport)
     public static Inset Auto => default;
     public static Inset Pixels(double px) => new(new CssLength(px, CssLengthUnit.Px), null);
 
-    public double? Resolve(double basisPx) => Value is null
+    public double? Resolve(double? basisPx) => Value is null || basisPx is null && UsesPercentage(Value)
         ? null : BlockLayout.ResolveLength(Value, basisPx, Viewport, allowAuto: true);
+
+    private static bool UsesPercentage(CssValue value)
+    {
+        switch (value)
+        {
+            case CssPercentage:
+                return true;
+            case CssCalc calc:
+                return UsesPercentage(calc.Expression);
+            case CssCalcSize size:
+                return UsesPercentage(size.Basis) || UsesPercentage(size.Calculation);
+            case CssValueList list:
+                foreach (var item in list.Values)
+                {
+                    if (UsesPercentage(item))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool UsesPercentage(CalcNode node)
+    {
+        switch (node)
+        {
+            case CalcPercentage:
+                return true;
+            case CalcNegate negate:
+                return UsesPercentage(negate.Operand);
+            case CalcBinary binary:
+                return UsesPercentage(binary.Left) || UsesPercentage(binary.Right);
+            case CalcFunction function:
+                foreach (var argument in function.Arguments)
+                {
+                    if (UsesPercentage(argument))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
 }
 
 /// <summary>

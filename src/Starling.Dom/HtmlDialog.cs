@@ -17,6 +17,12 @@ public static class HtmlDialog
     public static bool IsModal(Element element) =>
         Dialogs.TryGetValue(element, out var data) && data.IsModal;
 
+    /// <summary>A modal dialog that has requested top layer removal still
+    /// keeps its modal UA styles while its overlay is auto.</summary>
+    internal static bool NeedsModalTopLayerStyle(Element element)
+        => Dialogs.TryGetValue(element, out var data) && data.ModalTopLayer && !data.IsModal
+            && element.OwnerDocument is { } document && document.IsPendingTopLayerRemoval(element);
+
     /// <summary>The <c>returnValue</c> IDL attribute.</summary>
     public static string ReturnValue(Element dialog) =>
         Dialogs.TryGetValue(dialog, out var data) ? data.ReturnValue : "";
@@ -59,6 +65,12 @@ public static class HtmlDialog
         }
 
         var data = Dialogs.GetOrCreateValue(dialog);
+        data.ModalTopLayer = false;
+        if (dialog.OwnerDocument is { } document)
+        {
+            document.RemoveFromTopLayerImmediately(dialog);
+        }
+
         QueueToggleEvent(dialog, data, "closed", "open");
         dialog.SetAttribute("open", "");
         Opened(dialog);
@@ -432,6 +444,7 @@ public static class HtmlDialog
         }
 
         data.IsModal = modal;
+        data.ModalTopLayer |= modal;
         if (dialog.OwnerDocument is { } document)
         {
             if (modal)
@@ -508,6 +521,8 @@ public static class HtmlDialog
     private sealed class DialogData
     {
         public bool IsModal { get; set; }
+
+        public bool ModalTopLayer { get; set; }
 
         public HtmlCloseWatcher? Watcher { get; set; }
 

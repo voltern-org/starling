@@ -269,6 +269,11 @@ public sealed class TransitionEngine
 
             if (state == WebAnimations.AnimationPlayState.Finished && transition.PlaybackRate > 0)
             {
+                if (transition.Property is AnimatedProperty.Standard { Id: PropertyId.Overlay } && transition.OwningElement is { } owner)
+                {
+                    owner.SetRenderedInTopLayer(transition.To is CssKeyword { Name: "auto" });
+                }
+
                 completed++;
                 QueueEvent(AnimationEventKind.TransitionEnd, transition);
                 (toRemove ??= []).Add(key);
@@ -573,7 +578,7 @@ public sealed class TransitionEngine
                 return match;
             default:
                 // An absent transition-property has its initial value, `all`.
-                return 0;
+                return property is AnimatedProperty.Standard { Id: PropertyId.Overlay } ? -1 : 0;
         }
     }
 
@@ -581,7 +586,8 @@ public sealed class TransitionEngine
     // name case-sensitively (CSS Values 4 §4.2).
     private static bool Names(CssKeyword keyword, AnimatedProperty property) => property switch
     {
-        _ when keyword.Name.Equals("all", StringComparison.Ordinal) => true,
+        // CSS Position 4 §3.4: transition-property: all does not include overlay.
+        _ when keyword.Name.Equals("all", StringComparison.Ordinal) => property is not AnimatedProperty.Standard { Id: PropertyId.Overlay },
         AnimatedProperty.Custom custom => keyword.Ident.Equals(custom.Name, StringComparison.Ordinal),
         AnimatedProperty.Standard standard => NamesStandard(PropertyRegistry.Unalias(keyword.Name), standard),
         _ => false,

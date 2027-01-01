@@ -1020,6 +1020,14 @@ public sealed class ComputedStyle
             return background;
         }
 
+        if ((property is PropertyId.TransformOrigin or PropertyId.PerspectiveOrigin) && transformBox is { } originBox)
+        {
+            if (TransformOrigin.ResolveText(property == PropertyId.PerspectiveOrigin, Get(property), originBox.Width, originBox.Height) is { } origin)
+            {
+                return origin;
+            }
+        }
+
         if (property == PropertyId.Transform)
         {
             return ResolvedTransform(transformBox);
