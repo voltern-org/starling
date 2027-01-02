@@ -37,6 +37,12 @@ internal static class IntrinsicSizes
     internal static double? PercentageBasis(double containerWidth)
         => IsProbe(containerWidth) ? null : containerWidth;
 
+    /// <summary>True for the content-based sizing keywords and fit-content().</summary>
+    internal static bool IsIntrinsicSizeKeyword(CssValue? value)
+        => value is CssKeyword { Name: "min-content" or "max-content" or "fit-content" }
+            or CssFunctionValue { Name: "fit-content" }
+            or CssCalcSize { SizingBasis: CssKeyword { Name: "min-content" or "max-content" or "fit-content" } };
+
     /// <summary>
     /// The preferred aspect ratio (width / height) of a non-replaced box: any
     /// valid <c>&lt;ratio&gt;</c> component applies whether or not <c>auto</c>
@@ -71,7 +77,7 @@ internal static class IntrinsicSizes
     /// boxes. <paramref name="box"/>'s padding and border must be resolved.
     /// </summary>
     internal static double RatioContentHeight(Box.Box box, double contentWidth, double ratio)
-        => IsBorderBox(box)
+        => UsesBorderBox(box)
             ? Math.Max(0, ((contentWidth + box.Padding.Horizontal + box.Border.Horizontal) / ratio) - box.Padding.Vertical - box.Border.Vertical)
             : contentWidth / ratio;
 
@@ -81,12 +87,13 @@ internal static class IntrinsicSizes
     /// <see cref="RatioContentHeight"/>.
     /// </summary>
     internal static double RatioContentWidth(Box.Box box, double contentHeight, double ratio)
-        => IsBorderBox(box)
+        => UsesBorderBox(box)
             ? Math.Max(0, ((contentHeight + box.Padding.Vertical + box.Border.Vertical) * ratio) - box.Padding.Horizontal - box.Border.Horizontal)
             : contentHeight * ratio;
 
-    private static bool IsBorderBox(Box.Box box)
-        => box.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" };
+    internal static bool UsesBorderBox(Box.Box box)
+        => box.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" }
+            && TryGetAspectRatio(box.Style, out _, out var hasAuto) && !hasAuto;
 
     /// <summary>
     /// Read the computed <c>aspect-ratio</c> (css-sizing-4 §5.1,
@@ -329,13 +336,47 @@ internal static class IntrinsicSizes
     /// inline-size-contained box reports its contained width instead.
     /// </summary>
     internal static double ContentExtent(Box.Box box, List<Box.Box>? children = null, bool maxContent = false)
+        => ContentExtent(box, children, maxContent, layout: null);
+
+    internal static double ContentExtent(Box.Box box, List<Box.Box>? children, bool maxContent, BlockLayout? layout)
         => ContainedWidth(box) ?? box.TextControlWidth ?? box.GridPositioningTracks?.IntrinsicWidth
-            ?? Walk(box, inInline: false, maxContent, children);
+            ?? Walk(box, inInline: false, maxContent, children, layout);
 
     // inInline: below a non-atomic inline box. Inline layout flattens a block
     // there into the surrounding line (block-in-inline) and never gives it a
     // frame, so its content is rooted at the formatting context like text.
-    private static double Walk(Box.Box box, bool inInline, bool maxContent, List<Box.Box>? children = null)
+    private static double? DefiniteBlockWidth(Box.Box box, PropertyId property)
+    {
+        if (box.Style?.Get(property) is not (CssLength or CssNumber or CssPercentage or CssCalc))
+        {
+            return null;
+        }
+
+        // css-sizing-3 §5.2.1: a cyclic percentage in a max size property
+        // behaves as its initial value (none) for a non-replaced box's
+        // intrinsic contribution, while a minimum size resolves the
+        // percentage against zero.
+        if (property == PropertyId.MaxWidth && ContainsPercentage(box.Style.Get(property)))
+        {
+            return null;
+        }
+
+        var value = BlockLayout.ResolveLength(box.Style, property,
+            percentageBasis: property == PropertyId.MinWidth ? 0 : null, viewport: null);
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (box.Style.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" })
+        {
+            value -= box.Padding.Horizontal + box.Border.Horizontal;
+        }
+
+        return Math.Max(0, value.Value);
+    }
+
+    private static double Walk(Box.Box box, bool inInline, bool maxContent, List<Box.Box>? children = null, BlockLayout? layout = null)
     {
         // Text fragments carry coordinates rooted at their inline formatting
         // context (the nearest block container), so descending into a block
@@ -403,12 +444,33 @@ internal static class IntrinsicSizes
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
                 case BlockBox bb when !inInline:
-                    var contribution = ContentExtent(bb, maxContent: maxContent);
+                    var maxWidthLimit = DefiniteBlockWidth(bb, PropertyId.MaxWidth);
+                    // A block box narrowed by its own max-width wraps its text
+                    // under the probe; re-probe its content at the max-content
+                    // width and apply the constraint to that content size.
+                    var contribution = maxContent && layout is not null && maxWidthLimit is not null
+                            && bb.Style is not null && bb.Kind != BoxKind.AnonymousBlock
+                        ? layout.MaxContentWidth(bb, ProbeWidth)
+                        : ContentExtent(bb, null, maxContent, layout);
+                    if (bb.InlineSizeIsContentBased)
+                    {
+                        contribution = Math.Max(0, bb.Frame.Width - bb.Border.Horizontal - bb.Padding.Horizontal);
+                    }
                     if (bb.Style?.Get(PropertyId.Width) is CssCalcSize size)
                     {
                         // An auto width under a probe is the probe itself. Only
                         // the measured content can supply the size keyword.
                         contribution = BlockLayout.ApplySize(bb, size, contribution, null, horizontal: true);
+                    }
+
+                    if (maxWidthLimit is { } maxWidthCap)
+                    {
+                        contribution = Math.Min(contribution, maxWidthCap);
+                    }
+
+                    if (DefiniteBlockWidth(bb, PropertyId.MinWidth) is { } minWidthFloor)
+                    {
+                        contribution = Math.Max(contribution, minWidthFloor);
                     }
 
                     if (bb.Style?.Get(PropertyId.MinWidth) is CssCalcSize { SizingBasis: CssKeyword { Name: "auto" } } minimum)
@@ -428,7 +490,7 @@ internal static class IntrinsicSizes
                 default:
                     // Non-atomic inline boxes: their text fragments are
                     // already rooted at this formatting context's origin.
-                    max = Math.Max(max, Walk(child, inInline: true, maxContent));
+                    max = Math.Max(max, Walk(child, inInline: true, maxContent, layout: layout));
 
                     // End padding and border follow the last fragment. A box
                     // without them ends at its last ink, as a trailing space
@@ -464,6 +526,64 @@ internal static class IntrinsicSizes
 
         var neighbor = single < whole ? MathF.BitDecrement(whole) : MathF.BitIncrement(whole);
         return single == neighbor ? whole : width;
+    }
+
+    internal static bool ContainsPercentage(CssValue? value)
+    {
+        switch (value)
+        {
+            case CssPercentage:
+                return true;
+            case CssCalc calc:
+                return ContainsPercentage(calc.Expression);
+            case CssCalcSize size:
+                return ContainsPercentage(size.Basis) || ContainsPercentage(size.Calculation);
+            case CssValueList list:
+                foreach (var item in list.Values)
+                {
+                    if (ContainsPercentage(item))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case CssFunctionValue function:
+                foreach (var argument in function.Arguments)
+                {
+                    if (ContainsPercentage(argument))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool ContainsPercentage(CalcNode node)
+        => node switch
+        {
+            CalcPercentage => true,
+            CalcBinary binary => ContainsPercentage(binary.Left) || ContainsPercentage(binary.Right),
+            CalcNegate negate => ContainsPercentage(negate.Operand),
+            CalcFunction function => ContainsPercentage(function.Arguments),
+            _ => false,
+        };
+
+    private static bool ContainsPercentage(IReadOnlyList<CalcNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (ContainsPercentage(node))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsHangingSpace(string text)

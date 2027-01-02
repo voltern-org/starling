@@ -151,6 +151,21 @@ public abstract class Box
     /// <summary>A block hoisted from a split inline keeps its inline alignment parent.</summary>
     internal bool IsBlockInInline { get; set; }
 
+    /// <summary>
+    /// The last block layout sized this box from its own width or aspect ratio
+    /// instead of stretching it to the containing block. Intrinsic content
+    /// contributors include its frame width because a probe cannot infer it
+    /// from the box's children alone.
+    /// </summary>
+    internal bool InlineSizeIsContentBased { get; set; }
+
+    /// <summary>
+    /// Bottom border edge of the last in-flow child after block layout, before
+    /// any trailing margin is added to the parent's content height. Used for
+    /// the automatic minimum block size of a ratio-dependent box.
+    /// </summary>
+    internal double IntrinsicBlockExtent { get; set; } = double.NaN;
+
     /// <summary>The pseudo-element this box was generated for, or null for an element or anonymous box.</summary>
     internal Css.Selectors.PseudoElement? GeneratedFor => Generated?.Kind;
 

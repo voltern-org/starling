@@ -202,6 +202,7 @@ internal sealed partial class GridLayout
         (double Min, double Max)?[]? verticalInlineSizes = null;
         var maxContentW = new double[n];
         double[]? ratioContributions = null;
+        double?[]? aspectWidths = null;
         BaselineGroups? columnBaselines = null;
         BaselineGroups? rowBaselines = null;
         double[]? provisionalRows = null;
@@ -211,6 +212,7 @@ internal sealed partial class GridLayout
         {
             var item = items[i];
             if (item.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+                && item.Style.Get(PropertyId.OverflowX) is not CssKeyword { Name: "auto" or "scroll" or "hidden" }
                 && TryGetGridRatio(item, out var ratio, out var natural)
                 && (jAlign[i] != Align.Stretch || autoMargin[i].Left || autoMargin[i].Right
                     || SelfAlignmentKeyword(style, item, !vertical, out _) != "stretch")
@@ -281,6 +283,11 @@ internal sealed partial class GridLayout
             fixedW[i] = BlockLayout.ContentBoxSize(item,
                 BlockLayout.ResolveLength(item.Style, PropertyId.Width, null, _viewport, allowAuto: true), horizontal: true)
                 ?? RatioWidth(i, null);
+            if (fixedW[i] is null && AspectRatioWidthFromHeight(item) is { } aspectWidth)
+            {
+                (aspectWidths ??= new double?[n])[i] = aspectWidth;
+                (ratioContributions ??= new double[n])[i] = Math.Max(ratioContributions[i], aspectWidth);
+            }
             if (fixedW[i] is null && !axes.Rows && TryGetGridRatio(item, out var preferredRatio, out _)
                 && (collect?.Horizontal == true || (collect is null && subgrid.Columns is null
                     && HasIntrinsicTrack(colTracks, p.Col, p.ColSpan)))
@@ -317,14 +324,16 @@ internal sealed partial class GridLayout
                         basis = height;
                     }
                     else if (item is not ImageBox && item.Style.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+                        && item.Style.Get(PropertyId.OverflowX) is not CssKeyword { Name: "auto" or "scroll" or "hidden" }
                         && SelfAlignmentKeyword(style, item, vertical, out _) is null or "normal")
                     {
                         // The ratio contributes to track sizing. A larger
                         // final column can still stretch the auto width.
-                        (ratioContributions ??= new double[n])[i] = IntrinsicSizes.RatioContentWidth(item, height, preferredRatio);
+                        (ratioContributions ??= new double[n])[i] = Math.Max(ratioContributions[i], IntrinsicSizes.RatioContentWidth(item, height, preferredRatio));
                     }
                 }
-                if (collect?.Horizontal == true)
+                if (collect?.Horizontal == true
+                    && item.Style?.Get(PropertyId.OverflowX) is not CssKeyword { Name: "auto" or "scroll" or "hidden" })
                 {
                     fixedW[i] = RatioWidth(i, basis);
                 }
@@ -475,6 +484,17 @@ internal sealed partial class GridLayout
                 inline[i] = w;
                 effJ[i] = NonStretch(jAlign[i]);
             }
+            else if (item is ImageBox image && IntrinsicSizes.IsIntrinsicSizeKeyword(item.Style?.Get(PropertyId.Width)))
+            {
+                inline[i] = _block.ReplacedSize(image, availInline).Width;
+                effJ[i] = NonStretch(jAlign[i]);
+            }
+            else if (aspectWidths?[i] is { } aspectWidth
+                && IntrinsicSizes.IsIntrinsicSizeKeyword(item.Style?.Get(PropertyId.Width)))
+            {
+                inline[i] = aspectWidth;
+                effJ[i] = NonStretch(jAlign[i]);
+            }
             else if (_block.TryResolveIntrinsicWidth(item.Style?.Get(PropertyId.Width), item, availInline, cellW, out var intrinsic))
             {
                 inline[i] = intrinsic;
@@ -549,20 +569,24 @@ internal sealed partial class GridLayout
             // Block (row-axis) natural content size, measured at the chosen
             // inline width. An explicit height wins; a percentage height has
             // no definite grid-area basis here so it collapses to auto.
+            var intrinsicBlock = HasIntrinsicBlockSize(item) ? _block.IntrinsicBlockSize(item, inline[i]) : (double?)null;
+            var aspectHeight = AspectRatioHeightFromWidth(item, inline[i]);
             var explicitH = _block.ClampedHeight(item, null);
             if (explicitH is { } h)
             {
-                blockContent[i] = h;
+                blockContent[i] = intrinsicBlock is { } limit ? _block.ClampHeight(item, h, null, contentHeight: limit) : h;
                 hasExplicitH[i] = true;
             }
             else if (verticalInlineSizes?[i] is { } sizes)
             {
-                blockContent[i] = _block.ClampHeight(item, sizes.Max, null);
+                var natural = aspectHeight ?? sizes.Max;
+                blockContent[i] = _block.ClampHeight(item, natural, null, contentHeight: intrinsicBlock ?? natural);
             }
             else
             {
                 var content = _block.LayoutItem(item, inline[i], null, ParentTracks(i, null, null), measure: true, reuseHeight: !IsBaseline(aAlign[i]));
-                blockContent[i] = _block.TransferredHeight(item, inline[i], null, content) ?? _block.ClampHeight(item, content, null);
+                var natural = aspectHeight ?? _block.TransferredHeight(item, inline[i], null, content) ?? content;
+                blockContent[i] = _block.ClampHeight(item, natural, null, contentHeight: intrinsicBlock ?? natural);
             }
             effA[i] = explicitH.HasValue || HasIntrinsicHeight(item) || autoMargin[i].Top || autoMargin[i].Bottom
                 ? NonStretch(aAlign[i]) : aAlign[i];
@@ -697,6 +721,10 @@ internal sealed partial class GridLayout
                     : MeasureMaxContent(items[i], h));
                 measured = _block.ClampWidth(items[i], measured, measured, IntrinsicSizes.ProbeWidth);
                 columnsChanged |= measured != maxContentW[i] || fixedW[i].HasValue;
+                if (!fixedW[i].HasValue && items[i].Style?.Get(PropertyId.OverflowX) is not CssKeyword { Name: "auto" or "scroll" or "hidden" })
+                {
+                    (ratioContributions ??= new double[n])[i] = Math.Max(ratioContributions[i], measured);
+                }
                 maxContentW[i] = measured;
             }
         }
@@ -741,7 +769,8 @@ internal sealed partial class GridLayout
                     : blockContent[i]);
             if (subgridItems?[i].Rows != true)
             {
-                contentH = _block.ClampHeight(item, contentH, cellH);
+                var intrinsicBlock = HasIntrinsicBlockSize(item) ? _block.IntrinsicBlockSize(item, contentW) : (double?)null;
+                contentH = _block.ClampHeight(item, contentH, cellH, contentHeight: intrinsicBlock);
             }
 
             if (verticalInlineSizes?[i] is { } sizes)
@@ -2150,6 +2179,10 @@ internal sealed partial class GridLayout
 
     // Content-based heights can be indefinite during track sizing, but
     // their computed value still suppresses automatic stretch.
+    private static bool HasIntrinsicBlockSize(Box.Box item)
+        => IntrinsicSizes.IsIntrinsicSizeKeyword(item.Style?.Get(PropertyId.MinHeight))
+            || IntrinsicSizes.IsIntrinsicSizeKeyword(item.Style?.Get(PropertyId.MaxHeight));
+
     private static bool HasIntrinsicHeight(Box.Box item)
         => item.Style?.Get(PropertyId.Height) is CssKeyword { Name: "min-content" or "max-content" or "fit-content" }
             or CssFunctionValue { Name: "fit-content" }
@@ -2246,6 +2279,43 @@ internal sealed partial class GridLayout
     /// infinite width and take its rightmost content edge (mirrors
     /// <see cref="Flex.FlexLayout"/>'s shrink-to-fit measurement).
     /// </summary>
+    /// <summary>
+    /// css-sizing-4 §5: an aspect-ratio grid item with a definite height
+    /// transfers that height to an indefinite inline size.
+    /// </summary>
+    private double? AspectRatioWidthFromHeight(Box.Box item)
+    {
+        if (!IntrinsicSizes.TryGetPreferredRatio(item.Style, out var ratio)
+            || item.Style?.Get(PropertyId.OverflowX) is CssKeyword { Name: "auto" or "scroll" or "hidden" })
+        {
+            return null;
+        }
+
+        if (BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true) is not { } height
+            || BlockLayout.ContentBoxSize(item, height, horizontal: false) is not { } contentHeight)
+        {
+            return null;
+        }
+
+        return IntrinsicSizes.RatioContentWidth(item, contentHeight, ratio);
+    }
+
+    /// <summary>
+    /// css-sizing-4 §5: an aspect-ratio grid item with a definite inline size
+    /// transfers it to an automatic block size.
+    /// </summary>
+    private static double? AspectRatioHeightFromWidth(Box.Box item, double width)
+    {
+        if (!IntrinsicSizes.TryGetPreferredRatio(item.Style, out var ratio)
+            || item.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: "auto" or "scroll" or "hidden" }
+            || item.Style?.Get(PropertyId.Height) is not (null or CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" } or CssPercentage or CssCalc or CssCalcSize))
+        {
+            return null;
+        }
+
+        return IntrinsicSizes.RatioContentHeight(item, Math.Max(0, width), ratio);
+    }
+
     private double MeasureMaxContent(Box.Box item, double? height, SubgridTracks inherited = default)
     {
         const double measureWidth = IntrinsicSizes.ProbeWidth;
@@ -2331,6 +2401,11 @@ internal sealed partial class GridLayout
         if (explicitHeight || item.Kind == BoxKind.AnonymousBlock || style is null)
         {
             return contentHeight;
+        }
+
+        if (IntrinsicSizes.IsIntrinsicSizeKeyword(style.Get(PropertyId.MinHeight)))
+        {
+            return Math.Max(0, contentHeight);
         }
 
         if (style.Get(PropertyId.MinHeight) is not CssKeyword { Name: "auto" })
@@ -2428,7 +2503,7 @@ internal sealed partial class GridLayout
     /// children sit far from the start of the measurement box, and that offset
     /// is not content. Any other item reports its content extent.
     /// </summary>
-    private static double UsedContentWidth(Box.Box box, bool maxContent = false)
+    private double UsedContentWidth(Box.Box box, bool maxContent = false)
     {
         if (IntrinsicSizes.ContainedWidth(box) is { } contained)
         {
@@ -2454,7 +2529,7 @@ internal sealed partial class GridLayout
             return Math.Max(0, end - Math.Max(0, start));
         }
 
-        return IntrinsicSizes.ContentExtent(box, maxContent: maxContent);
+        return IntrinsicSizes.ContentExtent(box, null, maxContent, _block);
     }
 
     private double ResolveGap(ComputedStyle? style, PropertyId id, double basis)

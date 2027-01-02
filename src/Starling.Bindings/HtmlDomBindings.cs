@@ -353,7 +353,8 @@ internal static partial class HtmlDomBindings
     private static double ClientSize(JsRealm realm, Element self, bool vertical)
     {
         if (self.OwnerDocument is { } document
-            && (document.Mode == QuirksMode.Quirks ? ReferenceEquals(self, document.HtmlBody) : ReferenceEquals(self, document.DocumentElement))
+            && (ReferenceEquals(self, document.DocumentElement)
+                || document.Mode == QuirksMode.Quirks && ReferenceEquals(self, document.HtmlBody))
             && WindowBinding.LayoutHostForRealm(realm) is { } host)
         {
             var viewport = host.GetRootScrollMetrics();

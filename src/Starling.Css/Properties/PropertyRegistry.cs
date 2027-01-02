@@ -387,9 +387,11 @@ public static partial class PropertyRegistry
         }
         foreach (var parsed in Expand(name, values, declaration.Important, specified))
         {
-            yield return name == "font" && parsed.Id == PropertyId.FontFamily
-                ? parsed with { Value = FontShorthandFamily(declaration.Value, values.Count, parsed.Value) }
-                : parsed;
+            var value = IsSizingProperty(parsed.Id) ? NormalizeZeroLength(parsed.Value) : parsed.Value;
+            var result = ReferenceEquals(value, parsed.Value) ? parsed : parsed with { Value = value };
+            yield return name == "font" && result.Id == PropertyId.FontFamily
+                ? result with { Value = FontShorthandFamily(declaration.Value, values.Count, result.Value) }
+                : result;
         }
     }
 
@@ -1812,6 +1814,13 @@ public static partial class PropertyRegistry
     private static CssValue NormalizeZeroLength(CssValue value)
         => value is CssNumber { Value: 0 } ? CssLength.Zero : value;
 
+    private static bool IsSizingProperty(PropertyId id)
+        => id is PropertyId.Width or PropertyId.Height or PropertyId.MinWidth or PropertyId.MinHeight
+            or PropertyId.MaxWidth or PropertyId.MaxHeight or PropertyId.InlineSize or PropertyId.BlockSize
+            or PropertyId.MinInlineSize or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize
+            or PropertyId.ContainIntrinsicWidth or PropertyId.ContainIntrinsicHeight
+            or PropertyId.ContainIntrinsicInlineSize or PropertyId.ContainIntrinsicBlockSize;
+
     private static CssValue AlignmentValue(List<CssValue> values, int start, int end, bool specified)
     {
         // CSS Align §4.1 defines flex-start and flex-end as legacy aliases.
@@ -2496,7 +2505,7 @@ public static partial class PropertyRegistry
     }
 
     private static bool IsBasisValue(CssValue value)
-        => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" }
+        => value is CssLength or CssPercentage or CssCalcSize or CssKeyword { Name: "auto" or "content" or "stretch" or "min-content" or "max-content" or "fit-content" }
             or CssFunctionValue { Name: "fit-content" or "calc" } or CssCalc { Expression.Type: not NumericType.Number };
 
     private static CssValue BalancedWrap(List<CssValue> values) => values.Exists(static value => value is CssKeyword { Name: "wrap-reverse" })
@@ -3103,7 +3112,7 @@ public static partial class PropertyRegistry
     // Built with the type, so concurrent first readers share one map.
     private static readonly FrozenDictionary<PropertyId, string[]> ShorthandsByLonghand = ShorthandLonghands
         // CSS Sizing 4 excludes size from preferred shorthands because @page uses that name.
-        .Where(static pair => pair.Key != "size" && !LegacyShorthands.Contains(pair.Key))
+        .Where(static pair => pair.Key is not ("size" or "min-size" or "max-size") && !LegacyShorthands.Contains(pair.Key))
         .SelectMany(static pair => pair.Value.Select(id => (Longhand: id, Shorthand: pair.Key, pair.Value.Length)))
         .GroupBy(static item => item.Longhand)
         .ToFrozenDictionary(

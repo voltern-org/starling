@@ -34,7 +34,15 @@ internal static partial class SvgRenderer
     /// to the device.
     /// </summary>
     public static void Draw(DrawingCanvas canvas, SvgNode root, SvgStyle rootStyle, Matrix3x2 rootTransform, SvgRenderContext ctx)
-        => RenderElement(canvas, root, rootStyle, rootTransform, ctx);
+    {
+        var style = StyleOf(root, rootStyle, ctx);
+        if (style.BackgroundColor is { } background && ctx.DeviceWidth > 0 && ctx.DeviceHeight > 0)
+        {
+            canvas.Fill(Brushes.Solid(background), new RectanglePolygon(new RectangleF(0, 0, ctx.DeviceWidth, ctx.DeviceHeight)));
+        }
+
+        RenderElement(canvas, root, rootStyle, rootTransform, ctx);
+    }
 
     private static void RenderChildren(DrawingCanvas canvas, SvgNode parent, SvgStyle parentStyle, Matrix3x2 transform, SvgRenderContext ctx)
     {

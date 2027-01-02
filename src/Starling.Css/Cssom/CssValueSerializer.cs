@@ -53,6 +53,11 @@ public static class CssValueSerializer
             or "padding-block-start" or "padding-block-end" or "padding-inline-start" or "padding-inline-end"
             or "border-block-start-width" or "border-block-end-width"
             or "border-inline-start-width" or "border-inline-end-width"
+            or "width" or "height" or "min-width" or "min-height" or "max-width" or "max-height"
+            or "inline-size" or "block-size" or "min-inline-size" or "min-block-size"
+            or "max-inline-size" or "max-block-size"
+            or "contain-intrinsic-width" or "contain-intrinsic-height"
+            or "contain-intrinsic-inline-size" or "contain-intrinsic-block-size"
             || property.StartsWith("scroll-padding-", StringComparison.Ordinal) || property.StartsWith("scroll-margin-", StringComparison.Ordinal)))
         {
             return "0px";

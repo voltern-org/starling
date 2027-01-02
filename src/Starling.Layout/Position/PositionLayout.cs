@@ -540,8 +540,8 @@ internal sealed partial class PositionLayout
                 var y = fromBottom ? height : 0;
                 if (ReferenceEquals(found?.Box, gridParent))
                 {
-                    x = fromRight ? Math.Min(x, cb.Right - parentContentOriginX) : Math.Max(x, cb.X - parentContentOriginX);
-                    y = fromBottom ? Math.Min(y, cb.Bottom - parentContentOriginY) : Math.Max(y, cb.Y - parentContentOriginY);
+                    x = fromRight ? Math.Min(x, cb.Right - parentContentOriginX) : cb.X - parentContentOriginX;
+                    y = fromBottom ? Math.Min(y, cb.Bottom - parentContentOriginY) : cb.Y - parentContentOriginY;
                 }
 
                 box.SetStaticPosition(x, y, fromRight, fromBottom);
@@ -899,7 +899,7 @@ internal sealed partial class PositionLayout
 
             var naturalWidth = width ?? (usesVerticalBlockFlow
                 ? _block.LayoutVerticalItem(box, contentHeight, null, availableWidth, measure: true)
-                : _block.FitContentWidth(box, availableWidth, widthBasis));
+                : _block.FitContentWidth(box, availableWidth, widthBasis, contentHeight));
             contentWidth = ClampSize(box, naturalWidth, widthBasis, horizontal: true);
             if (Table.TableLayout.IsTable(box))
             {
@@ -1330,7 +1330,7 @@ internal sealed partial class PositionLayout
             && Flex.FlexParser.ParseContainer(style, stretch, height, _viewport).Axes.MainIsHorizontal)
         {
             _block.LayoutItem(box, IntrinsicSizes.ProbeWidth, height, subgrid: default, measure: true);
-            return System.Math.Min(IntrinsicSizes.ContentExtent(box, maxContent: true), stretch);
+            return System.Math.Min(IntrinsicSizes.ContentExtent(box, null, true, _block), stretch);
         }
 
         return _block.FitContentWidth(box, stretch, containerWidth, definiteHeight);

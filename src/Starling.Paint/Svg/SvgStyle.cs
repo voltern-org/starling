@@ -77,6 +77,9 @@ internal sealed class SvgStyle
     /// <summary><c>mix-blend-mode</c> of the element and its subtree. Not inherited.</summary>
     public BlendMode BlendMode { get; set; } = BlendMode.Normal;
 
+    /// <summary><c>background-color</c> of the root SVG viewport, or null.</summary>
+    public Color? BackgroundColor { get; set; }
+
     /// <summary>Marker ids for <c>marker-start</c>, <c>-mid</c> and <c>-end</c>. Inherited.</summary>
     public string? MarkerStart { get; set; }
 
@@ -234,6 +237,8 @@ internal sealed class SvgStyleDelta : IEquatable<SvgStyleDelta>
 
     public BlendMode? BlendMode { get; set; }
 
+    public Color? BackgroundColor { get; set; }
+
     /// <summary>Each marker is unset, or declared with an id or null for <c>none</c>.</summary>
     public (bool Declared, string? Id) MarkerStart { get; set; }
 
@@ -333,6 +338,13 @@ internal sealed class SvgStyleDelta : IEquatable<SvgStyleDelta>
                 // Only the first painted layer matters to a fill and stroke model.
                 PaintOrderStrokeFirst = value.StartsWith("stroke", StringComparison.OrdinalIgnoreCase);
                 break;
+            case "background-color":
+                if (SvgColor.TryParse(value, SixLabors.ImageSharp.Color.Black, out var backgroundColor, out var transparent))
+                {
+                    BackgroundColor = transparent ? null : backgroundColor;
+                }
+
+                break;
         }
     }
 
@@ -431,6 +443,7 @@ internal sealed class SvgStyleDelta : IEquatable<SvgStyleDelta>
         style.MarkerStart = MarkerStart.Declared ? MarkerStart.Id : style.MarkerStart;
         style.MarkerMid = MarkerMid.Declared ? MarkerMid.Id : style.MarkerMid;
         style.MarkerEnd = MarkerEnd.Declared ? MarkerEnd.Id : style.MarkerEnd;
+        style.BackgroundColor = BackgroundColor;
         style.NonScalingStroke = nonScalingStroke;
         return style;
     }
@@ -447,6 +460,7 @@ internal sealed class SvgStyleDelta : IEquatable<SvgStyleDelta>
             && StrokeLineJoin == other.StrokeLineJoin && StrokeMiterLimit == other.StrokeMiterLimit
             && DisplayNone == other.DisplayNone && Visible == other.Visible
             && PaintOrderStrokeFirst == other.PaintOrderStrokeFirst && BlendMode == other.BlendMode
+            && Equals(BackgroundColor, other.BackgroundColor)
             && MarkerStart == other.MarkerStart && MarkerMid == other.MarkerMid && MarkerEnd == other.MarkerEnd;
 
     public override bool Equals(object? obj) => Equals(obj as SvgStyleDelta);

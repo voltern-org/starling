@@ -44,7 +44,7 @@ internal sealed partial class InlineLayout
     /// Internal overload used by the inline-block shrink-to-fit measurement
     /// pass. When <paramref name="measure"/> is <c>true</c>, alignment shifts
     /// (<see cref="AlignLines"/>) are skipped so callers walking the resulting
-    /// frames (via <see cref="Block.IntrinsicSizes.ContentExtent"/>) see the natural pre-shift
+    /// frames (via <see cref="Block.IntrinsicSizes.ContentExtent(Box.Box, List{Box.Box}?, bool)"/>) see the natural pre-shift
     /// positions. Otherwise a text-align:center under a huge measurement
     /// width would shift everything right by ~availableWidth/2, defeating
     /// shrink-to-fit. <paramref name="percentageHeightBasis"/> is the
@@ -407,7 +407,8 @@ internal sealed partial class InlineLayout
         MarkHangingWhitespace(lines, fragments, placedImages, placedAtomics);
         TrimLinePunctuation(fragments);
         var lineBaselines = new List<double>(lines.Count);
-        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut, lineBaselines);
+        var growth = AlignLinesVertically(lines, aligned, line.Texts, fragments, staticBoxes, normalStrut, firstStrut, lineBaselines,
+            Block.BlockLayout.IsQuirksMode(container));
 
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
@@ -1915,6 +1916,33 @@ internal sealed partial class InlineLayout
         var explicitHeight = stretchedHeight ?? Block.BlockLayout.ContentBoxSize(box,
             Block.BlockLayout.ResolveHeight(box.Style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         var definiteHeight = explicitHeight is { } height ? ClampAtomicHeight(box, height) : (double?)null;
+        var contentPercentageHeight = definiteHeight ?? (Block.BlockLayout.IsQuirksMode(box) ? _percentageHeightBasis : null);
+
+        // css-sizing-4 §5: an authored preferred aspect ratio transfers a
+        // definite block size into the inline size and derives an automatic
+        // block size from the used inline size, with the same constraint
+        // transfers and automatic minimum as block boxes.
+        var ratioAuthored = Block.IntrinsicSizes.TryGetPreferredRatio(box.Style, out var preferredRatio);
+        var ratioWidthValue = box.Style?.Get(PropertyId.Width);
+        var ratioWidthAllowed = ratioAuthored
+            && (ratioWidthValue is null or CssKeyword { Name: "auto" }
+                || Block.IntrinsicSizes.IsIntrinsicSizeKeyword(ratioWidthValue));
+        double? ratioInnerWidth = ratioWidthAllowed && definiteHeight is { } ratioHeight
+            ? Block.IntrinsicSizes.RatioContentWidth(box, ratioHeight, preferredRatio) : null;
+        Block.BlockLayout? ratioLayout = null;
+        double ClampInlineWidth(double width)
+        {
+            if (!ratioAuthored)
+            {
+                return ClampAtomicWidth(box, width, availableWidth, contentPercentageHeight);
+            }
+
+            ratioLayout ??= FloatLayout ?? new Block.BlockLayout(_measurer, _viewport ?? new Size(availableWidth, 0), _hasFirstLetterRules);
+            var transfers = ratioLayout.TransferredHeightConstraints(box, _percentageHeightBasis);
+            return ratioLayout.ClampWidth(box, Math.Max(0, width), shrinkAvailable, availableWidth,
+                containerHeight: _percentageHeightBasis, transferredMin: transfers.Min, transferredMax: transfers.Max,
+                definiteHeight: definiteHeight ?? contentPercentageHeight);
+        }
 
         if (IsTextarea(box.Element))
         {
@@ -1931,7 +1959,7 @@ internal sealed partial class InlineLayout
             // width (css-flexbox-1 §9.9.1), clamped to the space left on the
             // line, then flex runs at that width so descendants settle.
             var viewport = _viewport ?? new Size(availableWidth, 0);
-            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
+            var explicitInner = stretchedWidth ?? ratioInnerWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
             double subWidth;
             if (explicitInner is { } iw)
             {
@@ -1953,7 +1981,7 @@ internal sealed partial class InlineLayout
                 };
             }
 
-            subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
+            subWidth = ClampInlineWidth(subWidth);
 
             // A definite height sizes the flex lines (css-flexbox-1 §9.4).
             var block = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
@@ -1982,7 +2010,7 @@ internal sealed partial class InlineLayout
             // this stage of the project that's fine; real engines compute
             // intrinsic sizes recursively without an extra placement pass.
             var viewport = _viewport ?? new Size(availableWidth, 0);
-            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
+            var explicitInner = stretchedWidth ?? ratioInnerWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
 
             double subWidth;
             if (explicitInner is { } iw)
@@ -1996,13 +2024,13 @@ internal sealed partial class InlineLayout
             else
             {
                 var measureLayout = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
-                subWidth = MeasureAtomicWidth(box, shrinkAvailable, width => measureLayout.LayoutChildren(box, width, measure: true));
+                subWidth = MeasureAtomicWidth(box, shrinkAvailable, width => measureLayout.LayoutChildren(box, width, contentPercentageHeight, measure: true));
             }
 
-            subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
+            subWidth = ClampInlineWidth(subWidth);
 
             var sub = new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
-            var consumed = sub.LayoutChildren(box, subWidth, definiteHeight);
+            var consumed = sub.LayoutChildren(box, subWidth, contentPercentageHeight);
             contentWidth = subWidth;
             contentHeight = consumed;
         }
@@ -2016,7 +2044,7 @@ internal sealed partial class InlineLayout
             // width so atomic-inline frames sit at their final X.
             //
             // CSS 2.1 §10.3.5: used-width = min(max(min-content, available), max-content).
-            var explicitInner = stretchedWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
+            var explicitInner = stretchedWidth ?? ratioInnerWidth ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
             double subWidth;
             if (explicitInner is { } iw)
             {
@@ -2028,12 +2056,12 @@ internal sealed partial class InlineLayout
             }
             else
             {
-                subWidth = MeasureAtomicWidth(box, shrinkAvailable, width => Layout(box, width, measure: true, verticalLines: false));
+                subWidth = MeasureAtomicWidth(box, shrinkAvailable, width => Layout(box, width, measure: true, verticalLines: false, percentageHeightBasis: contentPercentageHeight));
             }
 
-            subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
+            subWidth = ClampInlineWidth(subWidth);
 
-            var consumed = Layout(box, subWidth, measure: false, verticalLines: false, percentageHeightBasis: definiteHeight);
+            var consumed = Layout(box, subWidth, measure: false, verticalLines: false, percentageHeightBasis: contentPercentageHeight);
             contentHeight = consumed;
             contentWidth = subWidth;
         }
@@ -2051,9 +2079,9 @@ internal sealed partial class InlineLayout
 
         // CSS width: prefer an explicit value if the cascade gave us one.
         // Percentages resolve against the enclosing block's content width.
-        var explicitWidth = stretchedWidth
+        var explicitWidth = stretchedWidth ?? ratioInnerWidth
             ?? Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, widthBasis), horizontal: true);
-        contentWidth = ClampAtomicWidth(box, explicitWidth ?? contentWidth, availableWidth);
+        contentWidth = ClampInlineWidth(explicitWidth ?? contentWidth);
 
         if (Block.BlockLayout.OutsideMarker(box) is var (marker, parentX, parentY))
         {
@@ -2061,7 +2089,16 @@ internal sealed partial class InlineLayout
         }
 
         var naturalHeight = contentHeight;
-        contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight);
+        if (ratioAuthored && explicitHeight is null && Block.IntrinsicSizes.ContainedHeight(box) is null)
+        {
+            ratioLayout ??= FloatLayout ?? new Block.BlockLayout(_measurer, _viewport ?? new Size(availableWidth, 0), _hasFirstLetterRules);
+            contentHeight = ratioLayout.TransferredHeight(box, contentWidth, _percentageHeightBasis, naturalHeight)
+                ?? Block.IntrinsicSizes.RatioContentHeight(box, contentWidth, preferredRatio);
+        }
+        else
+        {
+            contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight, naturalHeight);
+        }
         Block.BlockLayout.AlignBlockContent(box, contentHeight, naturalHeight);
         if (HasControlTextLine(box))
         {
@@ -2083,24 +2120,24 @@ internal sealed partial class InlineLayout
 
     // CSS Sizing 3 §4.2. Intrinsic keywords request one size directly.
     // Only automatic sizing needs both probes when the box does not fit.
-    private static double MeasureAtomicWidth(InlineBox box, double available, Action<double> layout)
+    private double MeasureAtomicWidth(InlineBox box, double available, Action<double> layout)
     {
         var width = (box.Style?.Get(PropertyId.Width) as CssKeyword)?.Name;
         if (width != "min-content")
         {
             layout(Block.IntrinsicSizes.ProbeWidth);
-            var maxContent = Block.IntrinsicSizes.ContentExtent(box, maxContent: true);
+            var maxContent = Block.IntrinsicSizes.ContentExtent(box, null, true, FloatLayout);
             if (width == "max-content" || maxContent <= available)
             {
                 return maxContent;
             }
         }
         layout(0);
-        var minContent = Block.IntrinsicSizes.ContentExtent(box);
+        var minContent = Block.IntrinsicSizes.ContentExtent(box, null, false, FloatLayout);
         return width == "min-content" ? minContent : Math.Max(minContent, available);
     }
 
-    private static double ShrinkToFit(InlineBox box, double maxContent, double available, Action layoutAtZero)
+    private double ShrinkToFit(InlineBox box, double maxContent, double available, Action layoutAtZero)
     {
         if (maxContent <= available)
         {
@@ -2108,7 +2145,7 @@ internal sealed partial class InlineLayout
         }
 
         layoutAtZero();
-        return Math.Max(Block.IntrinsicSizes.ContentExtent(box), available);
+        return Math.Max(Block.IntrinsicSizes.ContentExtent(box, null, false, FloatLayout), available);
     }
 
     /// <summary>An inline text-entry or button-type <c>&lt;input&gt;</c> laid
@@ -2491,12 +2528,16 @@ internal sealed partial class InlineLayout
     /// <c>max-width</c>, then <c>min-width</c> (min wins), honouring
     /// <c>box-sizing</c>. Intrinsic keywords are not resolved here.
     /// </summary>
-    private double ClampAtomicWidth(InlineBox box, double width, double availableWidth)
+    private double ClampAtomicWidth(InlineBox box, double width, double availableWidth, double? percentageHeight = null)
     {
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
         var maxValue = box.Style?.Get(PropertyId.MaxWidth);
         double? max;
-        if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
+        if (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(maxValue))
+        {
+            max = ResolveAtomicIntrinsicWidth(box, maxValue, availableWidth, percentageHeight);
+        }
+        else if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
         {
             max = Block.BlockLayout.StretchInlineWidthBound(box, maxValue, availableWidth, basis, _viewport);
         }
@@ -2512,10 +2553,75 @@ internal sealed partial class InlineLayout
         }
 
         var minValue = box.Style?.Get(PropertyId.MinWidth);
-        var min = Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
-            ? Block.BlockLayout.StretchInlineWidthBound(box, minValue, availableWidth, basis, _viewport)
-            : Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, basis), horizontal: true);
+        var min = Block.IntrinsicSizes.IsIntrinsicSizeKeyword(minValue)
+            ? ResolveAtomicIntrinsicWidth(box, minValue, availableWidth, percentageHeight)
+            : Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
+                ? Block.BlockLayout.StretchInlineWidthBound(box, minValue, availableWidth, basis, _viewport)
+                : Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, basis), horizontal: true);
         return min is { } mn && width < mn ? mn : width;
+    }
+
+    private double? ResolveAtomicIntrinsicWidth(InlineBox box, CssValue? value, double availableWidth, double? percentageHeight = null)
+    {
+        if (!Block.IntrinsicSizes.IsIntrinsicSizeKeyword(value))
+        {
+            return null;
+        }
+
+        var available = Block.IntrinsicSizes.IsProbe(availableWidth)
+            ? availableWidth
+            : Math.Max(0, availableWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+        var viewport = _viewport ?? new Size(availableWidth, 0);
+        var measureBlock = FloatLayout ?? new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
+        double Min()
+        {
+            if (Block.BlockLayout.IsFlexContainer(box.Style))
+            {
+                return new Starling.Layout.Flex.FlexLayout(measureBlock, viewport).MinContentWidth(box);
+            }
+            if (HasBlockLevelChild(box))
+            {
+                measureBlock.LayoutChildren(box, 0, percentageHeight, measure: true);
+                return Block.IntrinsicSizes.ContentExtent(box, null, false, FloatLayout);
+            }
+            Layout(box, 0, measure: true, verticalLines: false, percentageHeightBasis: percentageHeight);
+            return Block.IntrinsicSizes.ContentExtent(box, null, false, FloatLayout);
+        }
+        double Max()
+        {
+            if (Block.BlockLayout.IsFlexContainer(box.Style))
+            {
+                return new Starling.Layout.Flex.FlexLayout(measureBlock, viewport).NaturalWidth(box, availableWidth);
+            }
+            if (HasBlockLevelChild(box))
+            {
+                measureBlock.LayoutChildren(box, Block.IntrinsicSizes.ProbeWidth, percentageHeight, measure: true);
+                return Block.IntrinsicSizes.ContentExtent(box, null, true, FloatLayout);
+            }
+            Layout(box, Block.IntrinsicSizes.ProbeWidth, measure: true, verticalLines: false, percentageHeightBasis: percentageHeight);
+            return Block.IntrinsicSizes.ContentExtent(box, null, true, FloatLayout);
+        }
+
+        switch (value)
+        {
+            case CssKeyword { Name: "min-content" }:
+                return Min();
+            case CssKeyword { Name: "max-content" }:
+                return Max();
+            case CssKeyword { Name: "fit-content" }:
+                return Math.Min(Max(), Math.Max(Min(), available));
+            case CssFunctionValue { Name: "fit-content", Arguments: [var argument] }:
+                {
+                    var limit = Block.BlockLayout.ResolveLength(argument, Block.IntrinsicSizes.PercentageBasis(availableWidth), _viewport, allowAuto: true);
+                    if (limit is not { } stretch)
+                    {
+                        return null;
+                    }
+                    return Math.Min(Max(), Math.Max(Min(), stretch));
+                }
+            default:
+                return null;
+        }
     }
 
     /// <summary>
@@ -2523,7 +2629,7 @@ internal sealed partial class InlineLayout
     /// block height of a line is indefinite, so percentages do not apply
     /// (CSS 2.1 §10.7).
     /// </summary>
-    private double ClampAtomicHeight(InlineBox box, double height)
+    private double ClampAtomicHeight(InlineBox box, double height, double? contentHeight = null)
     {
         if (box.Style is not { } style)
         {
@@ -2532,7 +2638,11 @@ internal sealed partial class InlineLayout
 
         var maxValue = style.Get(PropertyId.MaxHeight);
         double? max;
-        if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
+        if (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(maxValue))
+        {
+            max = contentHeight;
+        }
+        else if (Block.BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
         {
             max = Block.BlockLayout.StretchInlineHeightBound(box, maxValue, _percentageHeightBasis, _percentageHeightBasis, _viewport);
         }
@@ -2551,10 +2661,12 @@ internal sealed partial class InlineLayout
         }
 
         var minValue = style.Get(PropertyId.MinHeight);
-        var min = Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
-            ? Block.BlockLayout.StretchInlineHeightBound(box, minValue, _percentageHeightBasis, _percentageHeightBasis, _viewport)
-            : Block.BlockLayout.ContentBoxSize(
-                box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var min = Block.IntrinsicSizes.IsIntrinsicSizeKeyword(minValue)
+            ? contentHeight
+            : Block.BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" }
+                ? Block.BlockLayout.StretchInlineHeightBound(box, minValue, _percentageHeightBasis, _percentageHeightBasis, _viewport)
+                : Block.BlockLayout.ContentBoxSize(
+                    box, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         return min is { } mn && height < mn ? mn : height;
     }
 
@@ -2668,7 +2780,20 @@ internal sealed partial class InlineLayout
         var noRatio = image.Natural == NaturalDimensions.None;
         var iw = containedWidth ?? (noRatio || image.IntrinsicWidth > 0 ? image.IntrinsicWidth : 1);
         var ih = containedHeight ?? (noRatio || image.IntrinsicHeight > 0 ? image.IntrinsicHeight : 1);
-        var hasRatio = Block.IntrinsicSizes.TryGetReplacedRatio(image, contained, out var ratio, out var cssRatioOverrides);
+        // HTML audio controls carry default widget dimensions on both axes;
+        // the author aspect-ratio does not replace them.
+        var isAudio = image.Element is { Namespace: Dom.Element.HtmlNamespace, LocalName: "audio" };
+        var ratio = 0d;
+        var cssRatioOverrides = false;
+        var hasRatio = !isAudio && Block.IntrinsicSizes.TryGetReplacedRatio(image, contained, out ratio, out cssRatioOverrides);
+        // A bare specified ratio uses the box selected by box-sizing, so the
+        // replaced sizing table runs in that box's coordinates with padding and
+        // border included. `auto` and natural ratios always use the content box.
+        var ratioBorderBox = hasRatio && Block.IntrinsicSizes.UsesBorderBox(image);
+        var padH = ratioBorderBox ? image.Padding.Horizontal + image.Border.Horizontal : 0;
+        var padV = ratioBorderBox ? image.Padding.Vertical + image.Border.Vertical : 0;
+        var iwR = iw + padH;
+        var ihR = ih + padV;
 
         // Under a max-content probe a percentage width or max-width is cyclic
         // and behaves as auto or none, and a percentage min-width as zero
@@ -2678,44 +2803,66 @@ internal sealed partial class InlineLayout
         // (css-sizing-3 §5.1), so the caller resolves padding and border first.
         // `stretch` fills the containing block in the inline axis, and
         // stretch(<length-percentage>) fits the margin box to its argument.
-        var specW = Block.BlockLayout.StretchInlineWidth(image, availableWidth, basis, _viewport)
+        var specWContent = Block.BlockLayout.StretchInlineWidth(image, availableWidth, basis, _viewport)
             ?? Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
         // CSS 2.1 §10.5: a percentage height resolves against the containing
         // block's definite height and is auto without one.
-        var specH = Block.BlockLayout.StretchInlineHeight(image, _percentageHeightBasis, _percentageHeightBasis, _viewport)
+        var specHContent = Block.BlockLayout.StretchInlineHeight(image, _percentageHeightBasis, _percentageHeightBasis, _viewport)
             ?? Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
         // Resolve both bases before transferring the calculated size to an auto axis.
-        var naturalWidth = hasRatio && specH is { } height ? height * ratio : iw;
-        var naturalHeight = hasRatio && specW is { } width ? width / ratio : ih;
+        var naturalWidth = hasRatio && specHContent is { } height0 ? height0 * ratio : iw;
+        var naturalHeight = hasRatio && specWContent is { } width0 ? width0 / ratio : ih;
         var standalone = image.Element is Dom.Svg.SvgSvgElement { ParentNode: Document };
-        if (specW is null && style?.Get(PropertyId.Width) is CssCalcSize widthCalculation)
+        if (specWContent is null && style?.Get(PropertyId.Width) is CssCalcSize widthCalculation)
         {
             var autoWidth = standalone && widthCalculation.SizingBasis is CssKeyword { Name: "auto" } ? availableWidth : naturalWidth;
-            specW = Block.BlockLayout.ApplySize(image, widthCalculation, autoWidth, basis, horizontal: true);
+            specWContent = Block.BlockLayout.ApplySize(image, widthCalculation, autoWidth, basis, horizontal: true);
         }
 
-        if (specH is null && style?.Get(PropertyId.Height) is CssCalcSize heightCalculation)
+        if (specHContent is null && style?.Get(PropertyId.Height) is CssCalcSize heightCalculation)
         {
             var autoHeight = standalone && heightCalculation.SizingBasis is CssKeyword { Name: "auto" } ? _percentageHeightBasis ?? naturalHeight : naturalHeight;
-            specH = Block.BlockLayout.ApplySize(image, heightCalculation, autoHeight, _percentageHeightBasis, horizontal: false);
+            specHContent = Block.BlockLayout.ApplySize(image, heightCalculation, autoHeight, _percentageHeightBasis, horizontal: false);
         }
 
         // SVG 2 §8.3: an unsized standalone axis fills the initial viewport independently of the viewBox ratio.
         if (standalone)
         {
-            specW ??= availableWidth;
-            specH ??= _percentageHeightBasis;
+            specWContent ??= availableWidth;
+            specHContent ??= _percentageHeightBasis;
         }
 
-        // §10.4 min/max constraints. When the constrained axis was derived
-        // from the other axis (auto), keep aspect ratio while clamping; when
-        // it was authored explicitly, clamp only that axis.
+        // A ratio-only replaced box with an automatic height and a definite
+        // min-height uses the transferred min-height as its preferred size.
+        if (specWContent is null && specHContent is null && !contained
+            && image.Natural == NaturalDimensions.RatioOnly
+            && style is not null
+            && style.Get(PropertyId.Height) is null or CssKeyword { Name: "auto" }
+            && style.Get(PropertyId.MinHeight) is not (null or CssKeyword { Name: "auto" })
+            && Block.BlockLayout.ContentBoxSize(image,
+                Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) is { } minHeightPreferred && minHeightPreferred > 0)
+        {
+            specHContent = minHeightPreferred;
+        }
+
+        var specWR = specWContent is { } sw0 ? sw0 + padH : (double?)null;
+        var specHR = specHContent is { } sh0 ? sh0 + padV : (double?)null;
+
+        // Intrinsic keywords on a replaced element use its natural size, or
+        // the transferred size when the opposite axis is definite.
+        var intrinsicWidthR = hasRatio
+            ? (specHR ?? ihR) * ratio
+            : iwR;
         var maxWValue = style?.Get(PropertyId.MaxWidth);
         double? maxW;
-        if (Block.BlockLayout.IsStretchKeyword(maxWValue) || maxWValue is CssFunctionValue { Name: "stretch" })
+        if (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(maxWValue))
         {
-            maxW = Block.BlockLayout.StretchInlineWidthBound(image, maxWValue, availableWidth, basis, _viewport);
+            maxW = intrinsicWidthR;
+        }
+        else if (Block.BlockLayout.IsStretchKeyword(maxWValue) || maxWValue is CssFunctionValue { Name: "stretch" })
+        {
+            maxW = Block.BlockLayout.StretchInlineWidthBound(image, maxWValue, availableWidth, basis, _viewport) is { } bound ? bound + padH : null;
         }
         else if (maxWValue is CssKeyword { Name: "none" })
         {
@@ -2723,21 +2870,35 @@ internal sealed partial class InlineLayout
         }
         else
         {
-            maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+            maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true) is { } mw
+                ? mw + padH : null;
         }
 
         var minWValue = style?.Get(PropertyId.MinWidth);
-        var minW = (Block.BlockLayout.IsStretchKeyword(minWValue) || minWValue is CssFunctionValue { Name: "stretch" }
-            ? Block.BlockLayout.StretchInlineWidthBound(image, minWValue, availableWidth, basis, _viewport)
-            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true)) ?? 0;
+        var minW = (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(minWValue)
+            ? intrinsicWidthR
+            : Block.BlockLayout.IsStretchKeyword(minWValue) || minWValue is CssFunctionValue { Name: "stretch" }
+                ? Block.BlockLayout.StretchInlineWidthBound(image, minWValue, availableWidth, basis, _viewport) is { } minBound ? minBound + padH : (double?)null
+                : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) is { } minContent ? minContent + padH : (double?)null) ?? 0;
+
+        var widthForIntrinsicHeight = specWR is { } explicitWidth
+            ? Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, explicitWidth))
+            : Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, iwR));
+        var intrinsicHeightR = hasRatio
+            ? widthForIntrinsicHeight / ratio
+            : ihR;
 
         // Percentage min/max-height resolve against the containing block's
         // height; when it is auto they behave as their initial values.
         var maxHValue = style?.Get(PropertyId.MaxHeight);
         double? maxH;
-        if (Block.BlockLayout.IsStretchKeyword(maxHValue) || maxHValue is CssFunctionValue { Name: "stretch" })
+        if (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(maxHValue))
         {
-            maxH = Block.BlockLayout.StretchInlineHeightBound(image, maxHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport);
+            maxH = intrinsicHeightR;
+        }
+        else if (Block.BlockLayout.IsStretchKeyword(maxHValue) || maxHValue is CssFunctionValue { Name: "stretch" })
+        {
+            maxH = Block.BlockLayout.StretchInlineHeightBound(image, maxHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport) is { } hBound ? hBound + padV : null;
         }
         else if (maxHValue is CssKeyword { Name: "none" })
         {
@@ -2745,31 +2906,34 @@ internal sealed partial class InlineLayout
         }
         else
         {
-            maxH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+            maxH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) is { } mh
+                ? mh + padV : null;
         }
 
         var minHValue = style?.Get(PropertyId.MinHeight);
-        var minH = (Block.BlockLayout.IsStretchKeyword(minHValue) || minHValue is CssFunctionValue { Name: "stretch" }
-            ? Block.BlockLayout.StretchInlineHeightBound(image, minHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport)
-            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false)) ?? 0;
+        var minH = (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(minHValue)
+            ? intrinsicHeightR
+            : Block.BlockLayout.IsStretchKeyword(minHValue) || minHValue is CssFunctionValue { Name: "stretch" }
+                ? Block.BlockLayout.StretchInlineHeightBound(image, minHValue, _percentageHeightBasis, _percentageHeightBasis, _viewport) is { } minHBound ? minHBound + padV : (double?)null
+                : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) is { } minHContent ? minHContent + padV : (double?)null) ?? 0;
 
         double w, h;
-        if (specW.HasValue && specH.HasValue)
+        if (specWR.HasValue && specHR.HasValue)
         {
-            w = specW.Value;
-            h = specH.Value;
+            w = specWR.Value;
+            h = specHR.Value;
         }
-        else if (specW.HasValue)
+        else if (specWR.HasValue)
         {
             // CSS 2.1 §10.4: the auto axis follows the specified axis after
             // that axis meets its own min and max.
-            w = Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, specW.Value));
-            h = hasRatio ? w / ratio : ih;
+            w = Math.Max(minW, Math.Min(maxW ?? double.PositiveInfinity, specWR.Value));
+            h = hasRatio ? w / ratio : ihR;
         }
-        else if (specH.HasValue)
+        else if (specHR.HasValue)
         {
-            h = Math.Max(minH, Math.Min(maxH ?? double.PositiveInfinity, specH.Value));
-            w = hasRatio ? h * ratio : iw;
+            h = Math.Max(minH, Math.Min(maxH ?? double.PositiveInfinity, specHR.Value));
+            w = hasRatio ? h * ratio : iwR;
         }
         else if (!contained && image.Natural == NaturalDimensions.RatioOnly)
         {
@@ -2777,27 +2941,34 @@ internal sealed partial class InlineLayout
             // auto takes the containing block's width. Under a probe that
             // width is indefinite, so the box keeps its contain fit in the
             // 300 x 150 default object size (CSS Images 3 §5.2).
-            w = Block.IntrinsicSizes.IsProbe(availableWidth) ? iw : Math.Max(0, availableWidth);
+            w = Block.IntrinsicSizes.IsProbe(availableWidth) ? iwR : Math.Max(0, availableWidth);
             h = w / ratio;
         }
         else
         {
-            // Both axes auto: natural width, and the height follows the
-            // (possibly css-overridden) preferred ratio.
-            w = iw;
-            h = cssRatioOverrides ? w / ratio : ih;
+            // Both axes auto: natural dimensions supply both axes, unless a
+            // specified ratio coerces them using the box selected by
+            // box-sizing.
+            w = iwR;
+            h = image.Natural == NaturalDimensions.Size && !cssRatioOverrides
+                ? ihR
+                : cssRatioOverrides && hasRatio ? w / ratio : ihR;
         }
 
-        if (!specW.HasValue && !specH.HasValue && hasRatio && w > 0 && h > 0)
+        (double Width, double Height) ToContent(double widthR, double heightR)
+            => (Math.Max(0, widthR - padH), Math.Max(0, heightR - padV));
+
+        if (!specWR.HasValue && !specHR.HasValue && hasRatio && w > 0 && h > 0)
         {
-            return ConstrainAutoSize(w, h, minW, maxW ?? double.PositiveInfinity, minH, maxH ?? double.PositiveInfinity);
+            var constrained = ConstrainAutoSize(w, h, minW, maxW ?? double.PositiveInfinity, minH, maxH ?? double.PositiveInfinity);
+            return ToContent(constrained.Width, constrained.Height);
         }
 
         if (maxW.HasValue && w > maxW.Value)
         {
             var scale = maxW.Value / w;
             w = maxW.Value;
-            if (!specH.HasValue && hasRatio)
+            if (!specHR.HasValue && hasRatio)
             {
                 h *= scale;
             }
@@ -2806,7 +2977,7 @@ internal sealed partial class InlineLayout
         {
             var scale = w > 0 ? minW / w : 1;
             w = minW;
-            if (!specH.HasValue && hasRatio)
+            if (!specHR.HasValue && hasRatio)
             {
                 h *= scale;
             }
@@ -2815,7 +2986,7 @@ internal sealed partial class InlineLayout
         {
             var scale = maxH.Value / h;
             h = maxH.Value;
-            if (!specW.HasValue && hasRatio)
+            if (!specWR.HasValue && hasRatio)
             {
                 w *= scale;
             }
@@ -2824,13 +2995,13 @@ internal sealed partial class InlineLayout
         {
             var scale = h > 0 ? minH / h : 1;
             h = minH;
-            if (!specW.HasValue && hasRatio)
+            if (!specWR.HasValue && hasRatio)
             {
                 w *= scale;
             }
         }
 
-        return (w, h);
+        return ToContent(w, h);
     }
 
     /// <summary>
@@ -4140,7 +4311,8 @@ internal sealed partial class InlineLayout
         List<Box.Box> staticBoxes,
         LineStrut normal,
         LineStrut firstStrut,
-        List<double>? lineBaselines)
+        List<double>? lineBaselines,
+        bool quirks = false)
     {
         lineBaselines?.Clear();
         if (items.Count == 0 && texts.Count == 0)
@@ -4202,7 +4374,11 @@ internal sealed partial class InlineLayout
 
             // The root inline box and the text span [0, old.Height] with the
             // baseline at `baseline`; baseline-relative items extend that span.
-            var extent = textExtent ?? new LineVerticalExtent(old.Height);
+            // Quirks mode sizes a line of only replaced/atomic content by
+            // those boxes alone, without the root strut's descent.
+            var extent = textExtent ?? (quirks && texts.Count == 0
+                ? LineVerticalExtent.WithoutStrut()
+                : new LineVerticalExtent(old.Height));
             for (var j = first; j < next; j++)
             {
                 extent.Include(items[j], baseline);
@@ -4268,6 +4444,14 @@ internal sealed partial class InlineLayout
         private double _topAligned = 0;
         private double _bottomAligned = 0;
 
+        public static LineVerticalExtent WithoutStrut()
+        {
+            var extent = new LineVerticalExtent(0);
+            extent._minTop = double.PositiveInfinity;
+            extent._maxBottom = double.NegativeInfinity;
+            return extent;
+        }
+
         public void IncludeStrut(double height) => _maxBottom = Math.Max(_maxBottom, height);
 
         public void Include(AlignedItem item, double baseline) => Include(item.Anchor, item.Offset, item.Height, baseline);
@@ -4291,6 +4475,11 @@ internal sealed partial class InlineLayout
 
         public readonly (double Height, double Shift) Resolve()
         {
+            if (!double.IsFinite(_minTop) || !double.IsFinite(_maxBottom))
+            {
+                return (Math.Max(_topAligned, _bottomAligned), 0);
+            }
+
             // Bottom alignment can extend the line upward and top alignment
             // can extend it downward.
             var span = _maxBottom - _minTop;

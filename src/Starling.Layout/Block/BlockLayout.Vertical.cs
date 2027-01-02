@@ -45,7 +45,17 @@ internal sealed partial class BlockLayout
             return resolved is { } value ? ClampHeight(box, value, fallback) : null;
         }
         var width = ResolveLength(box.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(blockSize), _viewport, allowAuto: true);
-        var (min, max) = VerticalIntrinsicInlineSizes(box, ContentBoxSize(box, width, horizontal: true) ?? blockSize);
+        var resolvedWidth = ContentBoxSize(box, width, horizontal: true) ?? blockSize;
+        // An orthogonal box with a preferred aspect ratio derives an
+        // automatic inline size from its definite block size.
+        if (box.Style?.Get(PropertyId.Height) is null or CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" }
+            && ContentBoxSize(box, width, horizontal: true) is { } aspectWidth
+            && IntrinsicSizes.TryGetPreferredRatio(box.Style, out var preferredRatio))
+        {
+            var ratioInline = IntrinsicSizes.RatioContentHeight(box, aspectWidth, preferredRatio);
+            return ClampHeight(box, ratioInline, available ?? fallback);
+        }
+        var (min, max) = VerticalIntrinsicInlineSizes(box, resolvedWidth);
         var edges = box.Margin.Vertical + box.Border.Vertical + box.Padding.Vertical;
 #if STARLING_BLOOD_ENGINE
         Span<double> values = [min, max, constraint, cap, edges];
@@ -141,9 +151,9 @@ internal sealed partial class BlockLayout
             var mode = (box.Style?.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "vertical-lr";
             var axes = VerticalFloatAxes(mode);
             _inline.Layout(box, 0, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
-            var minimum = IntrinsicSizes.ContentExtent(box);
+            var minimum = IntrinsicSizes.ContentExtent(box, null, false, this);
             _inline.Layout(box, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, availableBlockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
-            return (minimum, IntrinsicSizes.ContentExtent(box, maxContent: true));
+            return (minimum, IntrinsicSizes.ContentExtent(box, null, true, this));
         }
 
         double min = 0, max = 0, leftFloats = 0, rightFloats = 0;
@@ -702,9 +712,9 @@ internal sealed partial class BlockLayout
         {
             var axes = VerticalFloatAxes(mode.Name);
             _inline.Layout(child, 0, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(0), 0, 0, axes));
-            var minimum = IntrinsicSizes.ContentExtent(child);
+            var minimum = IntrinsicSizes.ContentExtent(child, null, false, this);
             _inline.Layout(child, IntrinsicSizes.ProbeWidth, measure: true, verticalLines: true, blockSize, new FloatSpace(new FloatContext(IntrinsicSizes.ProbeWidth), 0, 0, axes));
-            return (minimum, IntrinsicSizes.ContentExtent(child, maxContent: true));
+            return (minimum, IntrinsicSizes.ContentExtent(child, null, true, this));
         }
 
         double LayoutContentsAtWidth(double? contentWidth)

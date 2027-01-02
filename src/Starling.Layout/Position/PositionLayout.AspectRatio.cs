@@ -40,13 +40,20 @@ internal sealed partial class PositionLayout
             return null;
         }
 
+        var verticalText = ModeOf(style) is not WritingMode.HorizontalTb;
         var width = BlockLayout.ContentBoxSize(box,
             BlockLayout.ResolveLength(style, PropertyId.Width, cb.Width, _viewport, allowAuto: true), horizontal: true);
         var height = BlockLayout.ContentBoxSize(box,
             BlockLayout.ResolveLength(style, PropertyId.Height, cb.Height, _viewport, allowAuto: true), horizontal: false);
+        // Intrinsic sizing keywords on the block axis behave as auto, so a
+        // preferred ratio can supply the block size (css-sizing-3 §5.2).
+        bool Automatic(CssValue? value, PropertyId property)
+            => value is CssKeyword { Name: "auto" }
+                || (property == (verticalText ? PropertyId.Width : PropertyId.Height)
+                    && IntrinsicSizes.IsIntrinsicSizeKeyword(value));
         if ((width.HasValue && height.HasValue)
-            || (width is null && style.Get(PropertyId.Width) is not CssKeyword { Name: "auto" })
-            || (height is null && style.Get(PropertyId.Height) is not CssKeyword { Name: "auto" }))
+            || (width is null && !Automatic(style.Get(PropertyId.Width), PropertyId.Width))
+            || (height is null && !Automatic(style.Get(PropertyId.Height), PropertyId.Height)))
         {
             return null;
         }
@@ -59,7 +66,6 @@ internal sealed partial class PositionLayout
         var availableHeight = Math.Max(0, cb.Height - (top ?? 0) - (bottom ?? 0) - box.Margin.Vertical - vertical);
         var xMode = Mode(width, left, right, x);
         var yMode = Mode(height, top, bottom, y);
-        var verticalText = ModeOf(style) is not WritingMode.HorizontalTb;
         if (xMode is RatioSize.Fit && yMode is RatioSize.Fit)
         {
             if (box is ImageBox)
@@ -79,34 +85,65 @@ internal sealed partial class PositionLayout
             }
         }
 
-        var preferredWidth = _block.ClampWidth(box, width ?? 0, availableWidth, cb.Width);
+        var transfers = _block.TransferredHeightConstraints(box, cb.Height);
+        var preferredWidth = _block.ClampWidth(box, width ?? 0, availableWidth, cb.Width,
+            transferredMin: transfers.Min, transferredMax: transfers.Max, containerHeight: cb.Height);
         var preferredHeight = _block.ClampHeight(box, height ?? 0, cb.Height);
-        var stretchWidth = _block.ClampWidth(box, availableWidth, availableWidth, cb.Width);
+        var stretchWidth = _block.ClampWidth(box, availableWidth, availableWidth, cb.Width,
+            transferredMin: transfers.Min, transferredMax: transfers.Max, containerHeight: cb.Height);
         var stretchHeight = _block.ClampHeight(box, availableHeight, cb.Height);
         var borderBox = authored && style.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" };
+        double w, h;
 #if STARLING_BLOOD_ENGINE
         Span<double> sizes = [preferredWidth, preferredHeight, stretchWidth, stretchHeight,
             ratio, borderBox ? horizontal : 0, borderBox ? vertical : 0];
         var flags = (int)xMode | ((int)yMode << 2) | (verticalText ? 16 : 0);
         if (Starling.Codecs.BloodNative.AbsoluteSize(flags, sizes) is { } valid)
         {
-            return valid ? new Size(sizes[0], sizes[1]) : null;
+            if (!valid)
+            {
+                return null;
+            }
+
+            w = sizes[0];
+            h = sizes[1];
         }
+        else
 #endif
-        var w = xMode >= RatioSize.Normal ? stretchWidth : preferredWidth;
-        var h = yMode >= RatioSize.Normal ? stretchHeight : preferredHeight;
-        var xFixed = xMode is RatioSize.Specified or RatioSize.Stretch;
-        var yFixed = yMode is RatioSize.Specified or RatioSize.Stretch;
-        if (!xFixed || !yFixed)
         {
-            if (xFixed || (!yFixed && (xMode > yMode || (xMode == yMode && !verticalText))))
+            w = xMode >= RatioSize.Normal ? stretchWidth : preferredWidth;
+            h = yMode >= RatioSize.Normal ? stretchHeight : preferredHeight;
+            var xFixed = xMode is RatioSize.Specified or RatioSize.Stretch;
+            var yFixed = yMode is RatioSize.Specified or RatioSize.Stretch;
+            if (!xFixed || !yFixed)
             {
-                h = borderBox ? IntrinsicSizes.RatioContentHeight(box, w, ratio) : w / ratio;
+                if (xFixed || (!yFixed && (xMode > yMode || (xMode == yMode && !verticalText))))
+                {
+                    h = borderBox ? IntrinsicSizes.RatioContentHeight(box, w, ratio) : w / ratio;
+                }
+                else
+                {
+                    w = borderBox ? IntrinsicSizes.RatioContentWidth(box, h, ratio) : h * ratio;
+                }
             }
-            else
+        }
+
+        // css-sizing-4 §5.2: the automatic content-based minimum size in the
+        // ratio-dependent axis is the min-content block size, capped by the
+        // maximum block size. It does not apply to replaced elements or box
+        // containers scrollable in that axis.
+        var blockAxisAutomatic = style.Get(PropertyId.Height) is null
+            or CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" };
+        if (!verticalText && blockAxisAutomatic && box is not ImageBox
+            && style.Get(PropertyId.MinHeight) is CssKeyword { Name: "auto" }
+            && style.Get(PropertyId.OverflowY) is not CssKeyword { Name: "hidden" or "scroll" or "auto" })
+        {
+            var measured = _block.LayoutItem(box, Math.Max(0, w), null, subgrid: default, measure: true);
+            if (BlockLayout.ContentBoxSize(box, BlockLayout.ResolveMaxLength(style, PropertyId.MaxHeight, cb.Height, _viewport), horizontal: false) is { } maxHeight)
             {
-                w = borderBox ? IntrinsicSizes.RatioContentWidth(box, h, ratio) : h * ratio;
+                measured = Math.Min(measured, maxHeight);
             }
+            h = Math.Max(h, measured);
         }
         return double.IsFinite(w) && double.IsFinite(h) ? new Size(w, h) : null;
 

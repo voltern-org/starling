@@ -381,6 +381,13 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             entry.ContentHeight = block.LayoutItem(cell, inner, cellBasis, subgrid: default, measure);
             var specified = BlockLayout.ContentBoxSize(
                 cell, BlockLayout.ResolveHeight(cell.Style, PropertyId.Height, null, viewport, allowAuto: true), horizontal: false) ?? 0;
+            if (specified == 0
+                && cell.Style?.Get(PropertyId.Height) is null or CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" }
+                && IntrinsicSizes.TryGetPreferredRatio(cell.Style, out _)
+                && block.TransferredHeight(cell, inner, cellBasis, entry.ContentHeight) is { } ratioHeight)
+            {
+                entry.ContentHeight = ratioHeight;
+            }
             entry.IgnoreContentForMinimum = tableHasHeight
                 && cell.Style?.Get(PropertyId.Height) is CssPercentage or CssCalc
                 && ScrollsOverflow(cell);

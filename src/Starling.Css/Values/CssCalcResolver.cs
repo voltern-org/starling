@@ -30,7 +30,12 @@ public static class CssCalcResolver
         if (resolved is CssNumber { Value: 0 } && property is PropertyId.PaddingTop or PropertyId.PaddingRight
             or PropertyId.PaddingBottom or PropertyId.PaddingLeft or PropertyId.MarginTop or PropertyId.MarginRight
             or PropertyId.MarginBottom or PropertyId.MarginLeft or PropertyId.Top or PropertyId.Right
-            or PropertyId.Bottom or PropertyId.Left or PropertyId.TextIndent)
+            or PropertyId.Bottom or PropertyId.Left or PropertyId.TextIndent
+            or PropertyId.Width or PropertyId.Height or PropertyId.MinWidth or PropertyId.MinHeight
+            or PropertyId.MaxWidth or PropertyId.MaxHeight or PropertyId.InlineSize or PropertyId.BlockSize
+            or PropertyId.MinInlineSize or PropertyId.MinBlockSize or PropertyId.MaxInlineSize or PropertyId.MaxBlockSize
+            or PropertyId.ContainIntrinsicWidth or PropertyId.ContainIntrinsicHeight
+            or PropertyId.ContainIntrinsicInlineSize or PropertyId.ContainIntrinsicBlockSize)
         {
             return CssLength.Zero;
         }
