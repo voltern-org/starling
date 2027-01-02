@@ -76,14 +76,15 @@ internal static class FrameHitTesting
         }
 
         var inside = point.X >= 0 && point.Y >= 0 && point.X < sizes.ContentWidth && point.Y < sizes.ContentHeight;
+        var zoom = (host as BoxLayoutHost)?.FrameStyle(element)?.EffectiveZoom ?? 1;
         if (element.LocalName is "object" or "embed" && host is BoxLayoutHost container
             && container.TryGetFrameViewport(element, out var viewport, out _))
         {
             var xInObject = point.X - viewport.X;
             var yInObject = point.Y - viewport.Y;
             inside &= xInObject >= 0 && yInObject >= 0 && xInObject < viewport.Width && yInObject < viewport.Height;
-            return (context.Document, layout, xInObject, yInObject, inside);
+            return (context.Document, layout, xInObject / zoom, yInObject / zoom, inside);
         }
-        return (context.Document, layout, point.X, point.Y, inside);
+        return (context.Document, layout, point.X / zoom, point.Y / zoom, inside);
     }
 }

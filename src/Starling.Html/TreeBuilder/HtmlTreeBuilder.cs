@@ -667,6 +667,17 @@ public sealed partial class HtmlTreeBuilder
         }
 
         InsertParserElement(element, parent, before);
+        if (_fragmentContext is null && element.IsConnected && _document.EmbeddedSizingPolicy is null)
+        {
+            if (token.Name == "body")
+            {
+                _document.EmbeddedSizingPolicy = "";
+            }
+            else if (token.Name == "meta")
+            {
+                HtmlMetaElements.ConsiderEmbeddedSizing(_document, element);
+            }
+        }
         _openElements.Push(element);
         return element;
     }

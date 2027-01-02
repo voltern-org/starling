@@ -848,6 +848,9 @@ public sealed class Document : Node
     /// <summary>[HTML] The document's "will declaratively refresh" flag: a refresh has started, so no other does.</summary>
     internal bool WillDeclarativelyRefresh { get; set; }
 
+    // CSS Sizing 4 §5.3.1. Null until the first matching meta or parser body.
+    internal string? EmbeddedSizingPolicy { get; set; }
+
     // HTML §8.1.8.1 event handler content attributes (on*) set while no script
     // realm handles them. The realm takes them once it attaches, so the parser
     // records an attribute and does no other work for it.

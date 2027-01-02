@@ -72,7 +72,7 @@ internal sealed class BoxTreeBuilder
     {
         if (_nowMs is not { } t)
         {
-            return _style.Compute(el, context: null, cache);
+            return _style.Compute(el, context: null, cache).ForLayout();
         }
 
         ComputedStyle? parentFrame = null;
@@ -93,7 +93,7 @@ internal sealed class BoxTreeBuilder
             }
         }
 
-        return frame;
+        return frame.ForLayout();
     }
 
     // A subtree rebuilt alone under an ancestor whose frame it inherits from

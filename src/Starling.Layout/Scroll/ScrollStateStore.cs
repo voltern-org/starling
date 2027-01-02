@@ -95,6 +95,8 @@ public readonly record struct ScrollState(
 /// </remarks>
 public sealed class ScrollStateStore
 {
+    internal Size DocumentExtent { get; set; }
+
     private struct Entry
     {
         public double X, Y;             // clamped offset

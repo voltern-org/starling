@@ -205,6 +205,7 @@ internal static class PropertyGrammars
         ["font-weight"] = "<font-weight-absolute> | bolder | lighter",
         ["font-width"] = "normal | <percentage [0,∞]> | ultra-condensed | extra-condensed | condensed | semi-condensed | semi-expanded | expanded | extra-expanded | ultra-expanded",
         ["forced-color-adjust"] = "auto | none | preserve-parent-color",
+        ["frame-sizing"] = "auto | content-width | content-height | content-block-size | content-inline-size",
         ["gap"] = "<'row-gap'> <'column-gap'>?",
         ["grid"] = "<'grid-template'> | <'grid-template-rows'> / [ auto-flow && dense? ] <'grid-auto-columns'>? | [ auto-flow && dense? ] <'grid-auto-rows'>? / <'grid-template-columns'>",
         ["grid-area"] = "<grid-line> [ / <grid-line> ]{0,3}",
@@ -482,6 +483,7 @@ internal static class PropertyGrammars
         ["x"] = "<length-percentage>",
         ["y"] = "<length-percentage>",
         ["z-index"] = "auto | <integer>",
+        ["zoom"] = "<number [0,∞]> | <percentage [0,∞]>",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     // Keyed by the at-rule name, a space and the descriptor name.

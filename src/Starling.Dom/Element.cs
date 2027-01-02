@@ -686,6 +686,22 @@ public class Element : Node
         EmbeddedContentChanged();
     }
 
+    internal (double Width, double Height)? EmbeddedSize
+    {
+        get;
+        set
+        {
+            if (field != value)
+            {
+                field = value;
+                // Script layout reuses boxes across reads with no style changes.
+                // A new intrinsic size changes the box without changing CSS.
+                OwnerDocument?.NoteStyleInputChange();
+                EmbeddedContentChanged();
+            }
+        }
+    }
+
     internal void EmbeddedContentChanged()
     {
         if (OwnerDocument is { } document)
@@ -779,6 +795,10 @@ public class Element : Node
             || !string.Equals(attribute.Value, oldValue, StringComparison.Ordinal);
         if (OwnerDocument is { } d)
         {
+            if (LocalName == "meta" && attrName == "name" && IsConnected)
+            {
+                HtmlMetaElements.ConsiderEmbeddedSizing(d, this);
+            }
             // Notify mutation observers (DOM §4.3) with the pre-change value.
             d.AttributeMutated?.Invoke(this, attribute.LocalName, attribute.Namespace, oldValue);
             // HTML §4.6.7.2: the link is explicitly enabled before a cached

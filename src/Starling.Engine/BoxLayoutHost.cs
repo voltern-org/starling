@@ -1555,8 +1555,16 @@ internal sealed class BoxLayoutHost : ILayoutHost
         => TryGetBoxSizes(element, out sizes, out _);
 
     public (int Width, int Height)? GetFrameViewportSize(Element frame)
-        => TryGetFrameViewport(frame, out var rect, out _)
-            ? ((int)Math.Ceiling(rect.Width), (int)Math.Ceiling(rect.Height)) : null;
+    {
+        if (!TryGetFrameViewport(frame, out var rect, out _))
+        {
+            return null;
+        }
+        var zoom = FrameStyle(frame)?.EffectiveZoom ?? 1;
+        return ((int)Math.Ceiling(rect.Width / zoom), (int)Math.Ceiling(rect.Height / zoom));
+    }
+
+    internal ComputedStyle? FrameStyle(Element frame) => BoxByElement.GetValueOrDefault(frame)?.Style;
 
     internal bool TryGetFrameViewport(Element element, out Rect viewport, out FrameColorScheme scheme)
     {
@@ -1644,13 +1652,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
         var inline = box is InlineBox inlineBox && Starling.Layout.Inline.InlineBoxFragments.IsFragmented(inlineBox, out _);
         var frame = box.Frame;
         var border = box.Border;
+        var zoom = box.Style?.EffectiveZoom ?? 1;
         metrics = new OffsetMetrics(
-            OffsetWidth: bounds.Width,
-            OffsetHeight: bounds.Height,
-            OffsetTop: top,
-            OffsetLeft: left,
-            ClientWidth: inline ? 0 : Math.Max(0, frame.Width - border.Horizontal),
-            ClientHeight: inline ? 0 : Math.Max(0, frame.Height - border.Vertical),
+            OffsetWidth: bounds.Width / zoom,
+            OffsetHeight: bounds.Height / zoom,
+            OffsetTop: top / zoom,
+            OffsetLeft: left / zoom,
+            ClientWidth: inline ? 0 : Math.Max(0, frame.Width - border.Horizontal) / zoom,
+            ClientHeight: inline ? 0 : Math.Max(0, frame.Height - border.Vertical) / zoom,
             OffsetParent: OffsetParent(box)?.Element);
         return true;
     }
@@ -2113,7 +2122,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
         // A cascade-only read after a selector or stylesheet change
         // can still have boxes from a previous layout.
-        var frameBase = box?.Style is { } laidOut && StyleEngine.FontDiffers(laidOut, computed)
+        var frameBase = box?.Style is { EffectiveZoom: 1 } laidOut && StyleEngine.FontDiffers(laidOut, computed)
             && (_document is null || (_laidOutVersion == document.LayoutInvalidationVersion && _laidOutInputs.Frame == _cascadeFrameInputs))
             ? laidOut : computed;
         var compositor = AnimationTimeline.For(document).Compositor;
@@ -2288,7 +2297,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             size -= width ? box.Padding.Horizontal + box.Border.Horizontal : box.Padding.Vertical + box.Border.Vertical;
         }
 
-        return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size), CssLengthUnit.Px));
+        return ComputedStyle.ToCssText(new CssLength(Math.Max(0, size) / style.EffectiveZoom, CssLengthUnit.Px));
     }
 
     // CSSOM §9: percentage edges resolve against the layout containing block,
@@ -2321,7 +2330,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             PropertyId.MarginBottom => box.Margin.Bottom,
             _ => box.Margin.Left,
         };
-        return ComputedStyle.ToCssText(new CssLength(used == 0 ? 0 : used, CssLengthUnit.Px));
+        return ComputedStyle.ToCssText(new CssLength(used == 0 ? 0 : used / style.EffectiveZoom, CssLengthUnit.Px));
     }
 
     // CSSOM §9. In-flow percentages use the content box. An absolute or

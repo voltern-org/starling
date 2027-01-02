@@ -19,6 +19,61 @@ public sealed class ComputedStyle
     private readonly CssValue[] _values;
     private readonly double _resolution;
 
+    public double EffectiveZoom { get; internal init; } = 1;
+
+    // CSS Viewport 1 §4. Keep inheritance and CSSOM in CSS pixels. Percentages
+    // already resolve against the scaled containing block during layout.
+    public ComputedStyle ForLayout()
+    {
+        if (EffectiveZoom == 1)
+        {
+            return this;
+        }
+
+        var lengths = new Dictionary<PropertyId, CssValue>();
+        foreach (var property in PropertyRegistry.All)
+        {
+            var value = _frame is null ? _values[(int)property] : FrameGet(property);
+            var scaled = ScaleLengths(value);
+            if (!ReferenceEquals(value, scaled))
+            {
+                lengths.Add(property, scaled);
+            }
+        }
+        return WithOverrides(lengths);
+
+        CssValue ScaleLengths(CssValue value) => value switch
+        {
+            CssLength { Value: not 0 } length when length.Unit.IsAbsolute() => length with { Value = length.Value * EffectiveZoom },
+            CssValueList list when ScaleItems(list.Values) is { } items => new CssValueList(items),
+            CssFunctionValue function when ScaleItems(function.Arguments) is { } args => function with { Arguments = args },
+            _ => value,
+        };
+
+        CssValue[]? ScaleItems(IReadOnlyList<CssValue> items)
+        {
+            CssValue[]? copy = null;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var scaled = ScaleLengths(items[i]);
+                if (!ReferenceEquals(scaled, items[i]))
+                {
+                    (copy ??= items.ToArray())[i] = scaled;
+                }
+            }
+            return copy;
+        }
+    }
+
+    public bool? FrameSizesWidth => Get(PropertyId.FrameSizing) switch
+    {
+        CssKeyword { Name: "content-width" } => true,
+        CssKeyword { Name: "content-height" } => false,
+        CssKeyword { Name: "content-inline-size" } => Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" },
+        CssKeyword { Name: "content-block-size" } => Get(PropertyId.WritingMode) is not CssKeyword { Name: "horizontal-tb" },
+        _ => null,
+    };
+
     // An animation frame's few values over a style's array, which the frame
     // shares rather than copies: a frame samples every animated element.
     private readonly FrameValue[]? _frame;
@@ -368,6 +423,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle((_values, _frame), CustomProperties, _resolution)
         {
+            EffectiveZoom = EffectiveZoom,
             NamedAlternates = NamedAlternates,
             NameScopes = scopes,
             InlinifiesChildren = InlinifiesChildren,
@@ -636,6 +692,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle(Merge(overrides), CustomProperties, _resolution)
         {
+            EffectiveZoom = EffectiveZoom,
             NamedAlternates = NamedAlternates,
             NameScopes = NameScopes,
             InlinifiesChildren = InlinifiesChildren,
@@ -680,6 +737,7 @@ public sealed class ComputedStyle
     {
         return new ComputedStyle(Merge(overrides), customProperties, _resolution)
         {
+            EffectiveZoom = EffectiveZoom,
             NamedAlternates = NamedAlternates,
             NameScopes = inheritedFrom is null ? NameScopes : TreeNameScopes.Follow(NameScopes, inheritedFrom.NameScopes, overrides),
             InlinifiesChildren = InlinifiesChildren,
@@ -722,6 +780,7 @@ public sealed class ComputedStyle
 
         return new ComputedStyle(values, CustomProperties, _resolution)
         {
+            EffectiveZoom = EffectiveZoom,
             NamedAlternates = NamedAlternates,
             NameScopes = NameScopes,
             InlinifiesChildren = InlinifiesChildren,

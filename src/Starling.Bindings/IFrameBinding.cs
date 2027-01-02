@@ -72,6 +72,8 @@ public static partial class IFrameBinding
 
         public bool HasPendingSheets => _sheets.Count != 0;
 
+        public Func<(double Width, double Height)>? MeasureContent { get; init; }
+
         /// <summary>When provided, each child document gets a fetcher with its
         /// own module sources, preloaded responses and resource timings.</summary>
         public Func<Js.Hosting.WindowState, CancellationToken, Js.Hosting.ScriptFetcherDelegate>? CreateScriptFetcher { get; init; }
@@ -245,6 +247,7 @@ public static partial class IFrameBinding
     // HTML "destroy a child navigable".
     private static void FrameRemoved(Element frame)
     {
+        frame.EmbeddedSize = null;
         if (frame.LocalName is "object" or "embed")
         {
             EmbeddedUpdates.Remove(frame);
@@ -441,6 +444,7 @@ public static partial class IFrameBinding
         EndWindows(ctx.Document, ctx);
 
         ctx.Resources = null;
+        var previousOrigin = Js.Hosting.DocumentPermissionsPolicies.PolicyOf(ctx.Document).Origin;
         ctx.Context.Replace(doc, url, sandboxingFlags, opaqueOrigin, pending);
         if (ctx.Frame.LocalName is "object" or "embed")
         {
@@ -458,6 +462,11 @@ public static partial class IFrameBinding
             var origin = doc.SandboxedOrigin ?? opaqueOrigin ?? (HtmlNavigation.InheritsFrameEnvironment(url)
                 ? Js.Hosting.DocumentPermissionsPolicies.PolicyOf(container).Origin
                 : ParseUrl(url) is { } parsed ? Url.Origin.Of(parsed) : Url.Origin.NewOpaque());
+            // A new origin must never see the previous document's size.
+            if (origin != previousOrigin || !doc.IsHtml)
+            {
+                ctx.Frame.EmbeddedSize = null;
+            }
             Js.Hosting.DocumentPermissionsPolicies.Open(doc, ctx.Frame, origin, permissionsPolicy);
         }
 
@@ -1017,12 +1026,47 @@ public static partial class IFrameBinding
         RunFrameDocument(ctx, parent, url, input, lifetime, loaded);
     }
 
+    internal static bool RequestResize(Document document)
+    {
+        const string prefix = "allow-origins=";
+        if (document.EmbeddedSizingPolicy is not { } policy || !policy.StartsWith(prefix, StringComparison.Ordinal)
+            || FrameContext.FrameOf(document) is not { LocalName: "iframe", IsConnected: true, OwnerDocument: { } parent } frame
+            || TryGetContext(frame) is not { } ctx || ctx.Document != document
+            || ctx.Resources?.MeasureContent is not { } measure)
+        {
+            return false;
+        }
+
+        // Match the container's actual origin, never its address (a sandbox
+        // can give a document an opaque origin despite an HTTP URL).
+        var allowed = policy[prefix.Length..].Trim();
+        if (allowed != "*")
+        {
+            var origin = Js.Hosting.DocumentPermissionsPolicies.PolicyOf(parent).Origin;
+            if (origin.IsOpaque || ParseUrl(origin.Serialize()) is not { } url || allowed.Contains(';'))
+            {
+                return false;
+            }
+            var self = Js.Hosting.DocumentPermissionsPolicies.PolicyOf(document).Origin;
+            var sources = ContentSecurityPolicy.Parse("frame-ancestors " + allowed, CspDisposition.Enforce, CspSource.Header);
+            if (sources.SourceListOf(CspDirective.FrameAncestors) is not { } list
+                || !new CspList(new CspSelfOrigin(self, ParseUrl(self.Serialize())), []).UrlMatches(url, list, 0))
+            {
+                return false;
+            }
+        }
+
+        frame.EmbeddedSize = measure();
+        return true;
+    }
+
     // HTML: the frame's new document runs its scripts and reaches "the end".
     // Calls loaded once the document has fired load, which can be from a later task.
     private static void RunFrameDocument(BrowsingContext ctx, ParentEnv parent, string url, FrameInput? input, CancellationToken lifetime, Action loaded)
     {
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
+        var document = ctx.Document;
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
         var afterParsing = new List<Element>();
         var asSoonAsPossible = new List<Element>();
@@ -1072,6 +1116,10 @@ public static partial class IFrameBinding
             void RunAsyncScripts()
             {
                 session.FireDomContentLoaded();
+                if (ctx.Document == document && !RequestResize(document))
+                {
+                    ctx.Frame.EmbeddedSize = null;
+                }
                 RunFrameScriptsInOrder(ctx, parent, url, session, asSoonAsPossible, 0, lifetime, TryLoad);
             }
 
@@ -1105,6 +1153,7 @@ public static partial class IFrameBinding
 
                 session.SetDocumentReadiness(DocumentReadyState.Complete);
                 session.FireLoad();
+                RequestResize(document);
                 loaded();
             }
 

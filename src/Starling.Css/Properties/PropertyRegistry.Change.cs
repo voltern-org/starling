@@ -37,6 +37,7 @@ public static partial class PropertyRegistry
         or PropertyId.Appearance or PropertyId.WhiteSpaceCollapse or PropertyId.WhiteSpaceTrim or PropertyId.Content or PropertyId.ListStyleType
         or PropertyId.ListStylePosition or PropertyId.ListStyleImage or PropertyId.Quotes or PropertyId.CounterReset
         or PropertyId.CounterIncrement or PropertyId.CounterSet or PropertyId.Overlay
+        or PropertyId.FrameSizing or PropertyId.Zoom
             => PropertyChange.BoxTree,
         PropertyId.Top or PropertyId.Right or PropertyId.Bottom or PropertyId.Left or PropertyId.Clear
         or PropertyId.Width or PropertyId.MinWidth or PropertyId.MaxWidth or PropertyId.Height or PropertyId.MinHeight

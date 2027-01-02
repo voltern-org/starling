@@ -295,6 +295,9 @@ internal static class ScrollOverflowMeasurer
             right = root.Frame.X + r;
             bottom = root.Frame.Y + b;
         }
+        // Responsive frames can shrink below the viewport. Keep the extent
+        // before scroll ranges clamp negative overflow to zero.
+        store.DocumentExtent = new Size(right - left, bottom - top);
         store.RecordRootGeometry(
             viewport.Width, viewport.Height,
             reverseX ? ScrollRange.Of(left, 0) : ScrollRange.Of(0, right - viewport.Width),

@@ -286,6 +286,15 @@ public static class WindowBinding
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
         WindowServicesBindings.CaptureListenerMethods(realm);
         WindowServicesBindings.InstallWindow(realm, global, host);
+        global.DefineOwnProperty("requestResize", PropertyDescriptor.Data(JsValue.Object(
+            new JsNativeFunction(realm, "requestResize", 0, (_, _) =>
+            {
+                if (!IFrameBinding.RequestResize(document))
+                {
+                    throw DomExceptionBinding.Throw(realm, "NotAllowedError", "This document cannot resize its frame.");
+                }
+                return JsValue.Undefined;
+            }, isConstructor: false)), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("innerWidth",
             PropertyDescriptor.Data(JsValue.Number(options.InnerWidth), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("innerHeight",

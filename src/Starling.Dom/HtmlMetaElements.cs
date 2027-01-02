@@ -5,6 +5,17 @@ namespace Starling.Dom;
 /// which the host that navigates the document handles, and the document's "will declaratively refresh" flag.</summary>
 public static class HtmlMetaElements
 {
+    internal static void ConsiderEmbeddedSizing(Document document, Node node)
+    {
+        if (document is { IsHtml: true, EmbeddedSizingPolicy: null }
+            && node is Element { Namespace: Element.HtmlNamespace, LocalName: "meta" } meta
+            && string.Equals(meta.GetAttribute("name"), "responsive-embedded-sizing", StringComparison.OrdinalIgnoreCase)
+            && meta.GetRootNode(default) == document)
+        {
+            document.EmbeddedSizingPolicy = meta.GetAttribute("content") ?? "";
+        }
+    }
+
     // HTML §4.2.5.1. A shadow tree does not contribute page metadata.
     internal static bool IsColorScheme(Node node)
         => node is Element { Namespace: Element.HtmlNamespace, LocalName: "meta" } meta

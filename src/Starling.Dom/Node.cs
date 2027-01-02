@@ -1113,6 +1113,14 @@ public abstract class Node : EventTarget
         {
             HtmlFormControls.SelectPostConnection(inserted);
         }
+        if (document.EmbeddedSizingPolicy is null && inserted is Element)
+        {
+            HtmlMetaElements.ConsiderEmbeddedSizing(document, inserted);
+            foreach (var descendant in inserted.Descendants())
+            {
+                HtmlMetaElements.ConsiderEmbeddedSizing(document, descendant);
+            }
+        }
         if (document.NodeConnected is not null)
         {
             document.NotifyNodeConnected(inserted);

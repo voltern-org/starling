@@ -1925,6 +1925,7 @@ public sealed partial class DisplayListBuilder
         var style = EffectiveStyle(imageBox, styleOverride);
         var contentRect = new Rect(contentX, contentY, contentW, contentH);
         var (imgX, imgY, fitW, fitH) = ReplacedContent.Fit(imageBox, contentRect, style);
+        var zoom = style?.EffectiveZoom ?? 1;
         var source = imageBox.ContentImage is not null ? imageBox.Source
             : imageBox.Element is { LocalName: "video" } video
             && HtmlVideoFrames.CurrentFrame(video, hasPoster: imageBox.Source is not null) is { } videoFrame
@@ -1934,8 +1935,8 @@ public sealed partial class DisplayListBuilder
                 { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
                 // The fitted size is the SVG viewport. Fitting an already
                 // painted document would stretch its absolute lengths.
-                { LocalName: "iframe" or "object" or "embed" } frame when fitW <= int.MaxValue && fitH <= int.MaxValue
-                    => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(fitW), (int)Math.Ceiling(fitH),
+                { LocalName: "iframe" or "object" or "embed" } frame when fitW / zoom <= int.MaxValue && fitH / zoom <= int.MaxValue
+                    => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(fitW / zoom), (int)Math.Ceiling(fitH / zoom),
                     OverlayScrollbars is null ? ScrollbarMode.None : ScrollbarMode.Overlay, style?.EmbeddedColorScheme ?? default),
                 _ => null,
             };

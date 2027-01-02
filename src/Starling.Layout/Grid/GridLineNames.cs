@@ -48,7 +48,7 @@ internal sealed class GridLineNames
     // Grid 2 §7.2.6. The placement index deduplicates names and includes
     // names inherited from the parent or implied by areas. Revisit the
     // authored groups only on a resolved-value read to retain their order.
-    public static string ResolvedTrackList(CssValue template, GridLayout.PositioningAxis axis)
+    public static string ResolvedTrackList(CssValue template, GridLayout.PositioningAxis axis, double zoom)
     {
         if (axis.Sizes.Length == 0)
         {
@@ -100,7 +100,7 @@ internal sealed class GridLineNames
                     result.Append(' ');
                 }
                 // CSSOM §6.7.2 limits a serialized number to six decimals.
-                result.Append(CssValueSerializer.SerializeNumber(Math.Round(axis.Sizes[i], 6))).Append("px");
+                result.Append(CssValueSerializer.SerializeNumber(Math.Round(axis.Sizes[i] / zoom, 6))).Append("px");
             }
         }
 

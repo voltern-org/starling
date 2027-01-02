@@ -836,7 +836,7 @@ internal sealed partial class GridLayout
 
             var template = style.Get(rows ? PropertyId.GridTemplateRows : PropertyId.GridTemplateColumns);
             var axis = Horizontal.IsRow == rows ? Horizontal : Vertical;
-            return GridLineNames.ResolvedTrackList(template, axis);
+            return GridLineNames.ResolvedTrackList(template, axis, style.EffectiveZoom);
         }
 
         public Rect ContainingArea(ComputedStyle? childStyle, Rect paddingBox, Edges padding)

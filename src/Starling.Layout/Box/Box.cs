@@ -636,8 +636,20 @@ public sealed class ImageBox : Box
         NaturalDimensions natural = NaturalDimensions.Size)
         : base(BoxKind.Replaced, style, element)
     {
-        IntrinsicWidth = intrinsicWidth;
-        IntrinsicHeight = intrinsicHeight;
+        var zoom = style?.EffectiveZoom ?? 1;
+        if (element is { LocalName: "iframe", EmbeddedSize: { } size } && style?.FrameSizesWidth is { } width)
+        {
+            if (width)
+            {
+                intrinsicWidth = size.Width;
+            }
+            else
+            {
+                intrinsicHeight = size.Height;
+            }
+        }
+        IntrinsicWidth = intrinsicWidth * zoom;
+        IntrinsicHeight = intrinsicHeight * zoom;
         Source = source;
         Natural = natural;
     }

@@ -589,6 +589,8 @@ public static partial class PropertyRegistry
 
             // Sizing
             PropertyId.AspectRatio => new CssKeyword("auto"),
+            PropertyId.FrameSizing => new CssKeyword("auto"),
+            PropertyId.Zoom => new CssNumber(1),
             PropertyId.ObjectFit => new CssKeyword("fill"),
             PropertyId.ObjectPosition => new CssKeyword("50% 50%"),
             // CSS Sizing 4 §4 — contain-intrinsic-size longhands, initial `none`.

@@ -480,4 +480,6 @@ public enum PropertyId
 
     // CSS Masking 1, Appendix A.
     Clip,
+    FrameSizing,
+    Zoom,
 }

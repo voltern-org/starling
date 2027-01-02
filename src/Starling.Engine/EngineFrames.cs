@@ -494,6 +494,7 @@ public sealed partial class StarlingEngine
                     document.ResourceAttributeChanged += Links.OnAttributeChanged;
                 })
                 {
+                    MeasureContent = MeasureContent,
                     CreateScriptFetcher = (window, ct) =>
                     {
                         _scripts ??= new ScriptFetcher(engine._loggerFactory, owner._http,
@@ -537,11 +538,31 @@ public sealed partial class StarlingEngine
             {
                 if (!_painting && _container is { } container && container.TryGetFrameViewport(Element, out var box, out var scheme))
                 {
-                    _viewport = ((int)Math.Ceiling(box.Width), (int)Math.Ceiling(box.Height));
+                    var zoom = container.FrameStyle(Element)?.EffectiveZoom ?? 1;
+                    _viewport = ((int)Math.Ceiling(box.Width / zoom), (int)Math.Ceiling(box.Height / zoom));
                     _prefersDark = scheme.PrefersDark;
                 }
 
+                if (_initialViewport is { } initial)
+                {
+                    return _container?.FrameStyle(Element)?.FrameSizesWidth switch
+                    {
+                        true => (initial.Width, _viewport.Height),
+                        false => (_viewport.Width, initial.Height),
+                        null => _viewport,
+                    };
+                }
                 return _viewport;
+            }
+
+            private (int Width, int Height)? _initialViewport;
+
+            private (double Width, double Height) MeasureContent()
+            {
+                _initialViewport ??= Viewport();
+                _layout.EnsureLaidOut();
+                var size = _scrollState.DocumentExtent;
+                return (size.Width, size.Height);
             }
 
             private HeldLayoutInputs LayoutInputs()

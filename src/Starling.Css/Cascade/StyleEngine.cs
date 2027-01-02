@@ -2942,8 +2942,23 @@ public sealed partial class StyleEngine
         customProperties = CustomPropertyCascade.ComputeRegistered(
             customProperties, inheritedCustomProperties, CustomPropertyRegistrations, lengthContext, element.OwnerDocument?.BaseUrl);
         HasPositionFallbacks |= values[(int)PropertyId.PositionTryFallbacks] is CssValueList;
+        var zoom = values[(int)PropertyId.Zoom] switch
+        {
+            CssPercentage percent => percent.Value / 100,
+            CssNumber number => number.Value,
+            _ => 1,
+        };
+        if (zoom <= 0 || !double.IsFinite(zoom))
+        {
+            zoom = 1;
+        }
+        if (values[(int)PropertyId.Zoom] is not CssNumber { Value: > 0 })
+        {
+            values[(int)PropertyId.Zoom] = new CssNumber(zoom);
+        }
         var style = new ComputedStyle(values, customProperties, _mediaContext.Resolution)
         {
+            EffectiveZoom = (parentStyle?.EffectiveZoom ?? 1) * zoom,
             ImportantPosition = importantPosition?.ToArray(),
             InlinifiesChildren = inlinifiesChildren,
             NameScopes = animationScope is null && listScope is null && contentScope is null && anchorScopes is null
