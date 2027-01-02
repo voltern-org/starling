@@ -2505,17 +2505,6 @@ internal sealed partial class FlexLayout
             return;
         }
 
-        // CSS 2.1 §8.3/§8.4 — percentage margins/padding resolve against the
-        // containing block's width on all four sides (vertical included).
-        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
-        box.Margin = new Edges(
-            BlockLayout.ResolveLength(box.Style, PropertyId.MarginTop, basis, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.MarginRight, basis, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.MarginBottom, basis, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.MarginLeft, basis, _viewport) ?? 0);
-
-        box.Padding = BlockLayout.ResolvePadding(box.Style, basis, _viewport);
-
-        box.Border = _block.ResolveBoxBorder(box);
+        _block.ResolveBoxModel(box, containerWidth);
     }
 }

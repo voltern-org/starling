@@ -440,7 +440,7 @@ internal sealed partial class BlockLayout
         // margin adjoins the parent's top and bottom margins.
         parent.ChildMarginsCollapseThrough = false;
         parent.ChildMarginBottom = default;
-        if (CollapsesBottomMarginWithChildren(parent))
+        if (CollapsesBottomMarginWithChildren(parent, containerHeight))
         {
             if (flow.AtTop && flow.CollapseTop)
             {
@@ -634,11 +634,12 @@ internal sealed partial class BlockLayout
     /// raises the height separates them; the caller checks that once the
     /// height is resolved.
     /// </summary>
-    private bool CollapsesBottomMarginWithChildren(Box.Box box)
+    private bool CollapsesBottomMarginWithChildren(Box.Box box, double? resolvedHeight)
         => IsBlockFlowWithoutFormattingContext(box)
             && box.Border.Bottom == 0
             && box.Padding.Bottom == 0
-            && box.Style!.Get(PropertyId.Height) is CssKeyword { Name: "auto" } or CssLength { Unit: CssLengthUnit.Px, Value: 0 } or CssNumber { Value: 0 }
+            // An indefinite height behaves as auto (CSS Sizing 3 §3.2).
+            && (resolvedHeight is null or 0 || box.Style!.Get(PropertyId.Height) is CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" })
             && !IntrinsicSizes.TryGetPreferredRatio(box.Style, out _)
             && IntrinsicSizes.ContainedHeight(box) is null;
 
@@ -813,7 +814,9 @@ internal sealed partial class BlockLayout
         var autoStretch = IsStretchKeyword(width)
             ? IntrinsicSizes.IsProbe(containerWidth)
             : width is CssFunctionValue { Name: "stretch" } && !TryResolveStretchFunction(width, null, _viewport, out _);
-        if ((HasExplicitWidth(child.Style) && !autoStretch)
+        var cyclic = IntrinsicSizes.IsProbe(containerWidth) && width is CssPercentage or CssCalc
+            && ResolveLength(width, null, _viewport, allowAuto: true) is null;
+        if ((HasExplicitWidth(child.Style) && !autoStretch && !cyclic)
             || child is ImageBox || Inline.InlineLayout.IsSingleLineInput(child.Element))
         {
             return null;
@@ -1293,6 +1296,20 @@ internal sealed partial class BlockLayout
                     horizontal: false) is not null;
         var alignmentWidth = AlignmentWidth(containerWidth, measure);
         ResolveHorizontalMargins(child, alignmentWidth, width);
+
+        // A definite grid layout returns the assigned height, not the track extent.
+        if (explicitHeight is { } specified && IsGridContainer(child.Style))
+        {
+            var intrinsicMin = child.Style!.Get(PropertyId.MinHeight) is CssKeyword { Name: "min-content" or "max-content" };
+            var intrinsicMax = child.Style.Get(PropertyId.MaxHeight) is CssKeyword { Name: "min-content" or "max-content" };
+            if (intrinsicMin || intrinsicMax)
+            {
+                var natural = LayoutItem(child, width, null, subgrid: default, measure: true, reuseHeight: true);
+                var minimum = intrinsicMin ? natural : ResolveMinHeight(child, containerHeight) ?? 0;
+                explicitHeight = Math.Max(minimum, intrinsicMax ? Math.Min(specified, natural) : specified);
+            }
+        }
+
         var height = LayoutAtWidth(child, width, explicitHeight, containerHeight, measure, reuseHeight, floats);
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop, alignmentWidth);
     }
@@ -1692,7 +1709,7 @@ internal sealed partial class BlockLayout
         // aspect-ratio trick work: x.com's profile banner is
         // `padding-bottom: 33.33%` of the column width, not of the viewport
         // height.)
-        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
+        var basis = IntrinsicSizes.PercentageBasis(containerWidth) ?? 0;
         var margin = new Edges(
             ResolveLength(style, PropertyId.MarginTop, basis, _viewport) ?? 0,
             ResolveLength(style, PropertyId.MarginRight, basis, _viewport) ?? 0,
@@ -1978,7 +1995,7 @@ internal sealed partial class BlockLayout
     /// </summary>
     internal double ClampWidth(Box.Box box, double tentative, double available, double containerWidth,
         double? stretchAvailable = null, double? transferredMin = null, double? transferredMax = null,
-        double? containerHeight = null, double? definiteHeight = null)
+        double? containerHeight = null, double? definiteHeight = null, double? naturalBlockSize = null)
     {
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
         var stretch = Math.Max(0, stretchAvailable ?? available);
@@ -2050,6 +2067,11 @@ internal sealed partial class BlockLayout
         {
             maxWidth = transfer;
         }
+        else if (maxValue is CssKeyword { Name: "min-content" or "max-content" }
+            && (naturalBlockSize.HasValue || (IntrinsicSizes.VerticalInlineAxis(box) && Table.TableLayout.IsTable(box))))
+        {
+            maxWidth = naturalBlockSize;
+        }
         else if (basis is null && maxValue is CssCalcSize { SizingBasis: CssKeyword { Name: "min-content" or "max-content" or "fit-content" } })
         {
             // An intrinsic constraint must not make the probe definite.
@@ -2119,6 +2141,10 @@ internal sealed partial class BlockLayout
         else if (ratioTransfer is { } transfer && IntrinsicSizes.IsIntrinsicSizeKeyword(minValue))
         {
             minWidth = transfer;
+        }
+        else if (naturalBlockSize is { } natural && minValue is CssKeyword { Name: "min-content" or "max-content" })
+        {
+            minWidth = natural;
         }
         else if (TryResolveIntrinsicWidth(minValue, box, available, containerWidth, out var minIntrinsic, definiteHeight))
         {
@@ -2895,13 +2921,8 @@ internal sealed partial class BlockLayout
             CssPercentage when !containerHeight.HasValue => allowAuto ? null : 0,
             CssPercentage pct => containerHeight!.Value * pct.Value / 100d,
             CssNumber n => n.Value,
-            // A calc() that mixes a percentage with a length (e.g.
-            // `calc(100% - 2rem)`) survives parsing as a symbolic CssCalc; resolve
-            // it against the containing block's height. With no explicit height
-            // basis a contained percentage stays symbolic and ResolveCalcPx
-            // returns null, which behaves as auto (CSS 2.1 §10.5). Heights are
-            // non-negative, so a negative result clamps to 0 (css-values-4 calc() range checking).
-            CssCalc calc => ResolveCalcPx(calc, containerHeight, viewport) is { } px
+            // Only a cyclic minimum retains the fixed part (CSS Sizing 3 §5.2.1).
+            CssCalc calc => ResolveCalcPx(calc, property == PropertyId.MinHeight ? containerHeight ?? 0 : containerHeight, viewport) is { } px
                 ? Math.Max(0, px)
                 : (allowAuto ? null : 0),
             CssKeyword k when k.Name == "auto" => allowAuto ? null : 0,

@@ -163,7 +163,7 @@ internal sealed partial class InlineLayout
         // The inline boxes open at the cursor: the text placed before each
         // began and where its content starts, so a box that closes without
         // text of its own gets an anchor.
-        var openBoxes = new Stack<(int Fragments, double X, double Y, double LineHeight)>();
+        var openBoxes = new Stack<(int Fragments, double X, double Y, double LineHeight, int Line)>();
 
         var hasInFlow = false;
         var afterTrailingBreak = false;
@@ -253,7 +253,7 @@ internal sealed partial class InlineLayout
                     }
 
                     edge.Box.EmptyAnchor = null;
-                    openBoxes.Push((fragments.Count, cursorX, cursorY, currentLineHeight));
+                    openBoxes.Push((fragments.Count, cursorX, cursorY, currentLineHeight, lines.Count));
                     OpenInlineBounds(line, edge.Box, edge.FirstLine);
                 }
                 else if (edge.Box.Metrics is { } metrics)
@@ -267,10 +267,11 @@ internal sealed partial class InlineLayout
                         var anchorX = sameLine ? before.X : cursorX;
                         PlaceEmptyAnchor(edge.Box, fragments, anchorX, cursorX - anchorX, cursorY, currentLineHeight);
                     }
-                    else if (opened && !HasFragmentAtY(fragments, before.Fragments, before.Y))
+                    else if (opened && !HasFragmentAtY(fragments, before.Fragments, before.Y)
+                        && (before.Line >= lines.Count || lines[before.Line].ForcedBreak
+                            || InlineEdgeSize(edge.Box, metrics, line.Floats.Axes, start: true, out _) == 0))
                     {
-                        // The box opened on a line its content moved off. Its
-                        // border box still has an empty fragment there.
+                        // A pending start edge moves with its first word at a soft wrap.
                         PlaceOpeningAnchor(edge.Box, fragments, before.Fragments, before.X, before.Y, before.LineHeight);
                     }
 
@@ -309,6 +310,16 @@ internal sealed partial class InlineLayout
                 case TextRun text:
                     var firstFragment = text.Owner.Fragments.Count;
                     text.Hanging = HangingForRun(text, container, runs, runIndex, line, firstParagraph);
+                    // A sliced end edge must fit with the last word. Clones already
+                    // reserve their end edges on every line.
+                    text.EndEdge = 0;
+                    for (var i = runIndex + 1; i < runs.Count && runs[i] is InlineBoxEdgeRun { Begin: false } closing; i++)
+                    {
+                        if (!InlineBoxFragments.Clones(closing.Box) && closing.Box.Metrics is { } closingMetrics)
+                        {
+                            text.EndEdge += InlineEdgeSize(closing.Box, closingMetrics, line.Floats.Axes, start: false, out _);
+                        }
+                    }
                     LayoutText(text, container.Style,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref pendingStartEdge, ref openWords);
                     ApplyEmphasis(text.Owner, firstFragment, text.Owner.Fragments.Count, text.Style ?? container.Style, line);
@@ -345,6 +356,7 @@ internal sealed partial class InlineLayout
                 case LineBreakRun breakRun:
                     // <br>: a forced line break. Close the current line and
                     // start a fresh one at the container's line height.
+                    line.PlaceContent();
                     BreakLine(ref cursorY, ref currentLineHeight, lineHeight, forced: true);
                     if (breakRun.Box?.Style?.Get(PropertyId.Clear) is CssKeyword { Name: "left" or "right" or "both" } clear
                         && line.Floats.Context.Count > 0)
@@ -354,7 +366,6 @@ internal sealed partial class InlineLayout
 
                     cursorX = LineLeft;
                     pendingStartEdge = 0;
-                    _lineStates.Peek().PlaceContent();
                     break;
             }
 
@@ -392,7 +403,7 @@ internal sealed partial class InlineLayout
             owner.FirstLineFragments = index + 1;
         }
 
-        TrimLineEndSpaces(lines, fragments, placedImages, placedAtomics, line.Floats.Axes);
+        TrimLineEndSpaces(lines, fragments, endEdges, placedImages, placedAtomics, line.Floats.Axes);
         MarkHangingWhitespace(lines, fragments, placedImages, placedAtomics);
         TrimLinePunctuation(fragments);
         var lineBaselines = new List<double>(lines.Count);
@@ -614,6 +625,7 @@ internal sealed partial class InlineLayout
                 {
                     if (!LayoutToken(run.Owner, segments[s][t], effectiveStyle, ws, breakMode, wrapping, firstLine is not null,
                         TokenHanging(run, segments, s, t, ws),
+                        s == segments.Length - 1 && t == segments[s].Length - 1 ? run.EndEdge : 0,
                         localFontSize, localSpec, localLineHeight, localBaseline,
                         letterSpacing, wordSpacing, ref continuation,
                         fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref pendingStartEdge, ref openWords))
@@ -748,6 +760,7 @@ internal sealed partial class InlineLayout
         CharacterWrapping wrapping,
         bool firstLine,
         Hanging hanging,
+        double endEdge,
         double fontSize,
         FontSpec spec,
         double lineHeight,
@@ -918,7 +931,7 @@ internal sealed partial class InlineLayout
         var mayWrapGroup = boundaryWrap || followsBreakableSpace || openWords is { MayWrapBefore: true } or { EmergencyFragment: >= 0 }
             || retryNowrap && WhiteSpaceMode.Resolve(line.ContainerStyle).Wrap;
         var overflows = (mayWrapGroup || (retryNowrap && line.Narrowed))
-            && (!expanded || cursorX + spacing + width - hangingEnd > LineRight + WrapTolerance);
+            && (!expanded || cursorX + spacing + width + endEdge - hangingEnd > LineRight + WrapTolerance);
 
         var following = plan?.Following ?? token.JoinedBreaks?.Following ?? 0;
         if (ws.Wrap && (token.Form == VerticalForm.Sideways || token.Cells is not null)
@@ -946,7 +959,7 @@ internal sealed partial class InlineLayout
                 : null;
         if (joinedTo is { } words && overflows)
         {
-            var nextWidth = spacing + width - hangingEnd;
+            var nextWidth = spacing + width + endEdge - hangingEnd;
             var moved = TryMoveWordsToNextLine(words, nextWidth, lineHeight, lineOrigin,
                 fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, mayWrapGroup, retry: retryNowrap);
             if ((!moved || cursorX + nextWidth > LineRight + WrapTolerance) && cursorX - pendingStartEdge > LineLeft)
@@ -2447,7 +2460,7 @@ internal sealed partial class InlineLayout
 
     private void ResolveAtomicBoxModel(Box.Box box, double containerWidth)
     {
-        var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth);
+        var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth) ?? 0;
         box.Margin = new Edges(
             ResolveLength(box.Style, PropertyId.MarginTop, basis) ?? 0,
             ResolveLength(box.Style, PropertyId.MarginRight, basis) ?? 0,
@@ -2487,7 +2500,7 @@ internal sealed partial class InlineLayout
     private InlineBoxMetrics ResolveInlineBoxMetrics(InlineBox box, double containerWidth, ComputedStyle? firstLine)
     {
         var style = firstLine ?? box.Style;
-        var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth);
+        var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth) ?? 0;
         box.Margin = _lineStates.Peek().VerticalLines
             ? new Edges(ResolveLength(style, PropertyId.MarginTop, basis) ?? 0, 0,
                 ResolveLength(style, PropertyId.MarginBottom, basis) ?? 0, 0)
@@ -2671,20 +2684,7 @@ internal sealed partial class InlineLayout
     }
 
     private double? ResolveLength(ComputedStyle? style, PropertyId property, double? percentageBasis)
-    {
-        if (style is null)
-        {
-            return null;
-        }
-
-        return style.Get(property) switch
-        {
-            CssLength len => Block.BlockLayout.ToPx(len, _viewport),
-            CssPercentage pct => percentageBasis * pct.Value / 100d,
-            CssNumber n => n.Value,
-            _ => null,
-        };
-    }
+        => Block.BlockLayout.ResolveLength(style, property, percentageBasis, _viewport, allowAuto: true);
 
     private double ResolveBorderWidth(ComputedStyle? style, PropertyId widthId, PropertyId styleId)
     {
@@ -3142,6 +3142,7 @@ internal sealed partial class InlineLayout
     private static void TrimLineEndSpaces(
         List<LineSpan> lines,
         List<(TextBox Owner, int Index)> fragments,
+        List<InlineEdges> endEdges,
         List<ImageBox> placedImages,
         List<InlineBox> placedAtomics,
         Block.FloatShapeAxes axes)
@@ -3189,6 +3190,7 @@ internal sealed partial class InlineLayout
         // Remove the trailing spaces and move what follows them on the line
         // left, including empty inline-box anchors and their borders.
         var removed = new double[lines.Count];
+        var edgeIndex = 0;
         for (var i = 0; i < fragments.Count; i++)
         {
             var (owner, index) = fragments[i];
@@ -3202,6 +3204,15 @@ internal sealed partial class InlineLayout
             else if (removed[line] != 0 && fragment.Text.Length == 0)
             {
                 owner.Fragments[index] = fragment with { X = fragment.X - removed[line] };
+            }
+
+            while (edgeIndex < endEdges.Count && endEdges[edgeIndex].FragmentCount <= i + 1)
+            {
+                var edge = endEdges[edgeIndex++];
+                if (edge.FragmentCount == i + 1)
+                {
+                    edge.Box.EndEdgeX -= removed[line];
+                }
             }
         }
 
@@ -5360,6 +5371,7 @@ internal sealed partial class InlineLayout
         public RunTokens? Joined { get; set; }
         public int Continuation { get; set; }
         public Hanging Hanging { get; set; }
+        public double EndEdge { get; set; }
         public double? WidthAfterSoftHyphen { get; set; }
     }
     private sealed record ImageRun(ImageBox Box) : InlineRun;

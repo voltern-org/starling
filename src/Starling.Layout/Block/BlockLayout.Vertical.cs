@@ -434,23 +434,26 @@ internal sealed partial class BlockLayout
                 {
                     var childMode = child.Style?.Get(PropertyId.WritingMode) as CssKeyword;
                     var horizontal = childMode is null or { Name: "horizontal-tb" };
-                    var availableHeight = Math.Max(0, inlineSize - margin.Vertical - child.Padding.Vertical - child.Border.Vertical);
-                    double? contentHeight = horizontal ? null
-                        : ClampedHeight(child, inlineSize)
-                            ?? ClampHeight(child, VerticalInlineSize(child, availableHeight, inlineSize, widthBasis, justification.FitAuto), inlineSize);
-                    if (!horizontal)
-                    {
-                        margin = VerticalInlineMargins(child, availableHeight - contentHeight!.Value);
-                    }
                     // An auto-width orthogonal block's used block size is indefinite
                     // for its children's percentages; a flex or grid item's is
                     // assigned by its container.
                     var definiteItem = parent.Parent?.Style is { } containerStyle
                         && (IsFlexContainer(containerStyle) || IsGridContainer(containerStyle));
-                    var childWidthBasis = horizontal && (blockSize is null
-                        || (parent.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" } && !definiteItem))
-                        ? OrthogonalFallbackWidth(parent) : widthBasis;
-                    var specified = ResolveLength(child.Style, PropertyId.Width, horizontal ? childWidthBasis : blockSize, _viewport, allowAuto: true);
+                    var definiteBlockSize = !definiteItem && parent.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" }
+                        ? null : blockSize;
+                    var childWidthBasis = horizontal && definiteBlockSize is null ? OrthogonalFallbackWidth(parent) : widthBasis;
+                    var specified = ResolveLength(child.Style, PropertyId.Width, horizontal ? childWidthBasis : definiteBlockSize, _viewport, allowAuto: true);
+                    var specifiedContentWidth = ContentBoxSize(child, specified, horizontal: true);
+                    var availableHeight = Math.Max(0, inlineSize - margin.Vertical - child.Padding.Vertical - child.Border.Vertical);
+                    double? contentHeight = horizontal ? null
+                        : ClampedHeight(child, inlineSize)
+                            ?? ClampHeight(child, VerticalInlineSize(child, availableHeight, inlineSize,
+                                specifiedContentWidth ?? IntrinsicSizes.ProbeWidth, justification.FitAuto), inlineSize);
+                    if (!horizontal)
+                    {
+                        margin = VerticalInlineMargins(child, availableHeight - contentHeight!.Value);
+                    }
+
                     var stretchWidth = StretchInlineWidth(child, blockSize, blockSize, _viewport);
                     if (blockSize is { } definite && IsStretchKeyword(child.Style?.Get(PropertyId.Width))
                         && IsBlockFlowWithoutFormattingContext(parent))
@@ -463,8 +466,8 @@ internal sealed partial class BlockLayout
                     if (childMode is { Name: not "horizontal-tb" } && !IsGridContainer(child.Style) && !IsFlexContainer(child.Style) && !Table.TableLayout.IsTable(child))
                     {
                         var height = contentHeight!.Value;
-                        var cyclic = blockSize is null && child.Style?.Get(PropertyId.Width) is CssPercentage;
-                        var fixedWidth = ContentBoxSize(child, specified, horizontal: true)
+                        var cyclic = definiteBlockSize is null && child.Style?.Get(PropertyId.Width) is CssPercentage;
+                        var fixedWidth = specifiedContentWidth
                             ?? stretchWidth
                             ?? TransferredWidth(child, height, cyclic)
                             ?? IntrinsicSizes.ContainedWidth(child);
@@ -483,7 +486,7 @@ internal sealed partial class BlockLayout
 
                         var floatCount = floats.Context.Count;
                         var natural = LayoutVerticalBlocks(child, fixedWidth, height, widthBasis, childMode.Name, measure, shared);
-                        contentWidth = ClampWidth(child, fixedWidth ?? natural, widthBasis, widthBasis);
+                        contentWidth = ClampWidth(child, fixedWidth ?? natural, widthBasis, widthBasis, naturalBlockSize: natural);
                         if (contentWidth != (fixedWidth ?? natural))
                         {
                             floats.Context.Rollback(floatCount);
@@ -704,7 +707,7 @@ internal sealed partial class BlockLayout
         var width = ContentBoxSize(child, specified, horizontal: true) ?? TransferredWidth(child, height.Value)
             ?? IntrinsicSizes.ContainedWidth(child);
         var natural = LayoutContentsAtWidth(width);
-        var usedWidth = ClampWidth(child, width ?? natural, blockSize, blockSize);
+        var usedWidth = ClampWidth(child, width ?? natural, blockSize, blockSize, naturalBlockSize: natural);
         if (usedWidth != (width ?? natural))
         {
             LayoutContentsAtWidth(usedWidth);

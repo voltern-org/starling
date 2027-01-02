@@ -501,6 +501,11 @@ internal static class IntrinsicSizes
                     if (maxWidthLimit is { } maxWidthCap)
                     {
                         contribution = Math.Min(contribution, maxWidthCap);
+                        if (layout is not null && bb.Style?.Get(PropertyId.MinWidth) is CssKeyword { Name: "min-content" or "max-content" } keyword)
+                        {
+                            var floor = keyword.Name == "min-content" ? layout.MinContentWidth(bb) : layout.MaxContentWidth(bb, ProbeWidth);
+                            contribution = Math.Max(contribution, floor);
+                        }
                     }
 
                     if (DefiniteBlockWidth(bb, PropertyId.MinWidth) is { } minWidthFloor)

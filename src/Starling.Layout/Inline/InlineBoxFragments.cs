@@ -28,7 +28,7 @@ public static class InlineBoxFragments
     /// block-axis padding and border. With <c>box-decoration-break: slice</c>
     /// only the first fragment has the start edge and only the last has the
     /// end edge; with <c>clone</c> every fragment has both (CSS Break 3 §5.4).
-    /// A line that holds only white space before a break contributes nothing.
+    /// A collapsed space can still carry the box's opening decoration.
     /// A box without text has one fragment where its content sits on its line.
     /// </summary>
     public static void Collect(InlineBox box, InlineBoxMetrics metrics, List<InlineBoxFragment> fragments)
@@ -67,7 +67,11 @@ public static class InlineBoxFragments
                 ? line.Right : line.TrimmedRight;
             if (double.IsNegativeInfinity(right))
             {
-                continue;
+                if (!first || (padding.Left == 0 && border.Left == 0 && !clone))
+                {
+                    continue;
+                }
+                right = line.Left;
             }
 
             var left = line.Left - (first ? padding.Left + border.Left : 0);

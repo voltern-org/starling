@@ -8,6 +8,12 @@ Your app can display a page in a window, draw it on a game object or save an ima
 
 The Metal example ran on Apple’s virtual GPU. The [Windows x64 example](../samples/VelloGpu/README.md#build-and-consume-windows-x64-assets) ran under Wine with software Vulkan. Verify native Windows and physical Vulkan devices separately.
 
+## How thin backgrounds paint
+
+The CPU renderer rounds the edges of solid block backgrounds to device pixels.
+It keeps a positive width or height at least one device pixel wide or tall.
+This rounding does not change the CSS size that scripts read.
+
 ## Build with Blood resampling and blur on Linux x64
 
 Starling crops oversized images and layers directly for whole-pixel shifts at 1:1 scale.

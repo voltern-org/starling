@@ -105,7 +105,7 @@ internal sealed partial class InlineLayout
         {
             return true;
         }
-        var basis = Block.IntrinsicSizes.PercentageBasis(width);
+        var basis = Block.IntrinsicSizes.PercentageBasis(width) ?? 0;
         return ResolveLength(style, edge.Begin ? PropertyId.MarginLeft : PropertyId.MarginRight, basis) is not (null or 0)
             || ResolveLength(style, edge.Begin ? PropertyId.PaddingLeft : PropertyId.PaddingRight, basis) is not (null or 0)
             || (edge.Begin ? ResolveBorderWidth(style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle)

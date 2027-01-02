@@ -1790,7 +1790,8 @@ internal sealed partial class ImageSharpBackend : IDisposable
             }
             else
             {
-                device = Math.Round(device);
+                // Round both half-pixel edges in the same direction to preserve integer spans.
+                device = Math.Floor(device + 0.5d);
             }
 
             return (device / ratio - offset) / stretch;
@@ -1800,6 +1801,14 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var y = Snap(rect.Y, transform.D, transform.F);
         var right = Snap(rect.Right, transform.A, transform.E);
         var bottom = Snap(rect.Bottom, transform.D, transform.F);
+        if (right == x && rect.Width > 0)
+        {
+            right = x + 1 / (ratio * Math.Abs(transform.A));
+        }
+        if (bottom == y && rect.Height > 0)
+        {
+            bottom = y + 1 / (ratio * Math.Abs(transform.D));
+        }
         return new LayoutRect(x, y, right - x, bottom - y);
     }
 
