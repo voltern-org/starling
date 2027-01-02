@@ -755,9 +755,12 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
             min = block.MinContentWidth(cell) + edges;
             max = Math.Max(min, block.MaxContentWidth(cell, IntrinsicSizes.ProbeWidth) + edges);
         }
+        if (CellBorderWidth(cell, null) is { } width)
+        {
+            return (min, max, width, null);
+        }
         return cell.Style?.Get(PropertyId.Width) switch
         {
-            CssLength length => (min, max, BorderBoxWidth(cell, BlockLayout.ToPx(length, viewport)), null),
             CssPercentage percent => (min, max, null, percent.Value),
             _ => (min, max, null, null),
         };
@@ -774,10 +777,18 @@ internal sealed partial class TableLayout(BlockLayout block, Size viewport)
         cell.Margin = Edges.Zero;
     }
 
-    private static double BorderBoxWidth(Box.Box cell, double width)
-        => cell.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" }
-            ? width
-            : width + cell.Padding.Horizontal + cell.Border.Horizontal;
+    private double? CellBorderWidth(Box.Box cell, double? basis)
+    {
+        var edges = cell.Padding.Horizontal + cell.Border.Horizontal;
+        var width = BlockLayout.StretchInlineWidth(cell, null, basis, viewport) + edges;
+        if (width is null && BlockLayout.ResolveLength(cell.Style, PropertyId.Width, basis, viewport, allowAuto: true) is { } length)
+        {
+            width = cell.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" } ? length : length + edges;
+        }
+
+        var max = BlockLayout.StretchInlineWidthBound(cell, cell.Style?.Get(PropertyId.MaxWidth), null, basis, viewport);
+        return width is { } preferred && max is { } limit ? Math.Min(preferred, limit + edges) : width;
+    }
 
     private static void ClearEdges(Box.Box box)
     {

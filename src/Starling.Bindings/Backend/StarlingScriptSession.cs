@@ -207,7 +207,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             // HTML focus fixup runs after the frame callbacks, including
             // during load. PageSession also checks box visibility after layout.
             HtmlFocus.FixUp(_document, focusedElementIsRendered: true, EventDispatch.Direct);
-            _options.LayoutHost?.SnapshotIntrinsicSizes();
+            SnapshotIntrinsicSizes();
             Html.MediaCapture.MediaStreamTrack.PaintFrames(_document, now);
         };
         MessagingBinding.Install(_runtime);
@@ -326,6 +326,20 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         return null;
+    }
+
+    // A child document can have an observed size without scheduling any
+    // callbacks of its own on the parent's rendering opportunity.
+    private void SnapshotIntrinsicSizes()
+    {
+        _options.LayoutHost?.SnapshotIntrinsicSizes();
+        foreach (var frame in _frames)
+        {
+            if (!frame._disposed)
+            {
+                frame.SnapshotIntrinsicSizes();
+            }
+        }
     }
 
     /// <summary>HTML "create a new browsing context and document" for a frame of this

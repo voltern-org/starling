@@ -852,11 +852,15 @@ internal sealed partial class PositionLayout
         {
             // In vertical writing modes the inline size is physical height. It determines
             // the number of columns and therefore the natural block size (physical width).
-            var height = ratioSize?.Height ?? BlockLayout.ContentBoxSize(box,
+            var height = ratioSize?.Height
+                ?? BlockLayout.StretchInlineHeight(box, staticY.Available(top, bottom, heightBasis), heightBasis, _viewport)
+                ?? BlockLayout.ContentBoxSize(box,
                 BlockLayout.ResolveLength(box.Style, PropertyId.Height, heightBasis, _viewport, allowAuto: true),
                 horizontal: false);
             var heightValue = box.Style?.Get(PropertyId.Height);
-            var width = ratioSize?.Width ?? BlockLayout.ContentBoxSize(box,
+            var width = ratioSize?.Width
+                ?? BlockLayout.StretchInlineWidth(box, staticX.Available(left, right, widthBasis), widthBasis, _viewport)
+                ?? BlockLayout.ContentBoxSize(box,
                 BlockLayout.ResolveLength(box.Style, PropertyId.Width, widthBasis, _viewport, allowAuto: true),
                 horizontal: true);
             if (width is null && xAxis.Stretch && left.HasValue && right.HasValue && !IsIntrinsicKeyword(box.Style?.Get(PropertyId.Width)))

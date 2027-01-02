@@ -182,13 +182,13 @@ internal sealed partial class TableLayout
                     continue;
                 }
 
-                var width = BlockLayout.ResolveLength(cell.Box.Style, PropertyId.Width, available, viewport, allowAuto: true);
+                var width = CellBorderWidth(cell.Box, available);
                 if (width is not { } value)
                 {
                     continue;
                 }
 
-                var each = Math.Max(0, BorderBoxWidth(cell.Box, value) - ((cell.Span - 1) * hs)) / cell.Span;
+                var each = Math.Max(0, value - ((cell.Span - 1) * hs)) / cell.Span;
                 var percent = styleWidth is CssPercentage && available > 0;
                 for (var c = cell.Column; c < cell.Column + cell.Span; c++)
                 {

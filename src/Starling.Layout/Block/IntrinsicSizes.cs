@@ -193,9 +193,29 @@ internal static class IntrinsicSizes
     /// Null when the physical width is not contained.
     /// </summary>
     internal static double? ContainedWidth(Box.Box box)
-        => Contained(box, inlineOnly: !VerticalInlineAxis(box))
-            ? IntrinsicSizeOverride(box, PropertyId.ContainIntrinsicWidth) ?? 0
-            : null;
+    {
+        if (!Contained(box, inlineOnly: !VerticalInlineAxis(box)))
+        {
+            return null;
+        }
+
+        if (IntrinsicSizeOverride(box, PropertyId.ContainIntrinsicWidth) is { } width)
+        {
+            return width;
+        }
+
+        // Without an override, an empty multicol still has columns and gaps.
+        var style = box.Style!;
+        if (!VerticalInlineAxis(box) && (style.Get(PropertyId.ColumnCount) is CssNumber || style.Get(PropertyId.ColumnWidth) is CssLength))
+        {
+            var count = style.Get(PropertyId.ColumnCount) is CssNumber columns ? columns.Value : 1;
+            var column = BlockLayout.ResolveLength(style, PropertyId.ColumnWidth, null, allowAuto: true) ?? 0;
+            var gap = BlockLayout.ResolveLength(style, PropertyId.ColumnGap, 0) ?? BlockLayout.ResolveLength(style, PropertyId.FontSize, null) ?? 16;
+            return column * count + gap * (count - 1);
+        }
+
+        return 0;
+    }
 
     internal static bool VerticalInlineAxis(Box.Box box)
         => box.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-lr" or "vertical-rl" or "sideways-lr" or "sideways-rl" };
@@ -347,6 +367,11 @@ internal static class IntrinsicSizes
     // frame, so its content is rooted at the formatting context like text.
     private static double? DefiniteBlockWidth(Box.Box box, PropertyId property)
     {
+        if (box.Style?.Get(property) is CssFunctionValue { Name: "stretch" } stretch)
+        {
+            return BlockLayout.StretchInlineWidthBound(box, stretch, null, property == PropertyId.MinWidth ? 0 : null, null);
+        }
+
         if (box.Style?.Get(property) is not (CssLength or CssNumber or CssPercentage or CssCalc))
         {
             return null;
@@ -386,12 +411,22 @@ internal static class IntrinsicSizes
         // margins in max-content). Auto-width block FRAMES stay excluded:
         // they are sized to the probe width and would report it back.
         double max = 0;
+        var floats = new BlockLayout.MaxContentFloatRun();
         var flex = !inInline && box.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(box.Style);
         foreach (var child in children ?? box.Children)
         {
             if (child is not TextBox && BlockLayout.IsOutOfFlow(child.Style))
             {
                 continue;
+            }
+
+            if (maxContent && !flex && !inInline && BlockLayout.IsFloat(child.Style))
+            {
+                max = Math.Max(max, floats.Add(child.Style, child.Frame.Width + child.Margin.Horizontal));
+            }
+            else
+            {
+                floats = default;
             }
 
             switch (child)

@@ -312,7 +312,7 @@ internal sealed partial class BlockLayout
 
         if (parent.Style?.Get(PropertyId.WritingMode) is CssKeyword { Name: "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr" } mode)
         {
-            if (containerHeight is { } inlineSize && parent.Children.TrueForAll(
+            if ((containerHeight ?? IntrinsicSizes.ContainedHeight(parent)) is { } inlineSize && parent.Children.TrueForAll(
                 child => child is BlockBox or AnonymousBlockBox or ImageBox))
             {
                 LayoutVerticalBlocks(parent, containerWidth, inlineSize, containerWidth, mode.Name, measure);
@@ -734,6 +734,32 @@ internal sealed partial class BlockLayout
     /// not float (CSS 2.2 §9.7).</summary>
     internal static bool IsFloat(ComputedStyle? style) => GetFloatSide(style) is not null && !IsOutOfFlow(style);
 
+    // At max-content, consecutive floats share a line until a matching
+    // clear, even when a zero-height float excludes no space in layout.
+    internal struct MaxContentFloatRun
+    {
+        private double _left;
+        private double _right;
+
+        internal double Add(ComputedStyle? style, double contribution)
+        {
+            var side = GetFloatSide(style);
+            var clear = GetClearSide(style);
+            if (side is null || clear == "both" || clear == "left" && _left > 0 || clear == "right" && _right > 0)
+            {
+                _left = _right = 0;
+            }
+            if (side is null)
+            {
+                return contribution;
+            }
+
+            ref var run = ref (side == "left" ? ref _left : ref _right);
+            run += contribution;
+            return _left + _right;
+        }
+    }
+
     private static string? GetFloatSide(ComputedStyle? style)
     {
         if (style is null)
@@ -815,7 +841,7 @@ internal sealed partial class BlockLayout
             {
                 // A floated replaced box takes its used size as an inline one
                 // does (CSS 2.2 §10.3.6, §10.6.2).
-                var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
+                var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight, containerWidth);
                 child.Frame = new Rect(0, 0, imageWidth + child.Padding.Horizontal + child.Border.Horizontal, imageHeight + child.Padding.Vertical + child.Border.Vertical);
                 NoteRelaid(child);
                 return;
@@ -919,7 +945,7 @@ internal sealed partial class BlockLayout
     internal double InputContentWidth(Box.Box box) => _inline.InputContentWidth(box);
 
     internal (double Width, double Height) ReplacedSize(ImageBox image, double availableWidth)
-        => _inline.ResolveBlockReplacedSize(image, availableWidth, null);
+        => _inline.ResolveBlockReplacedSize(image, availableWidth, null, availableWidth);
 
     /// <summary>
     /// Content height of a replaced box whose used content width is
@@ -1165,7 +1191,7 @@ internal sealed partial class BlockLayout
         // the free space.
         if (child is ImageBox image)
         {
-            var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
+            var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight, containerWidth);
             var alignmentWidth = AlignmentWidth(containerWidth, measure);
             ResolveHorizontalMargins(image, alignmentWidth, imageWidth);
             SetCollapsedMargins(image, separatesBottom: true, zeroHeight: false);
@@ -1260,6 +1286,8 @@ internal sealed partial class BlockLayout
                 : ContentWidth(child, containerWidth, preferredWidth, containerHeight: containerHeight, definiteHeight: probeContentHeight);
         child.InlineSizeIsContentBased = transferredWidth is not null
             || IntrinsicSizes.IsIntrinsicSizeKeyword(child.Style?.Get(PropertyId.Width))
+                && !(IntrinsicSizes.IsProbe(containerWidth) && child.Style?.Get(PropertyId.Width) is CssFunctionValue { Name: "fit-content" } fit
+                    && IntrinsicSizes.ContainsPercentage(fit))
             || IntrinsicSizes.TryGetPreferredRatio(child.Style, out _)
                 && ContentBoxSize(child, ResolveMaxLength(child.Style, PropertyId.MaxHeight, containerHeight, _viewport),
                     horizontal: false) is not null;
@@ -1394,7 +1422,7 @@ internal sealed partial class BlockLayout
             {
                 // Floats narrow the available margin box, not the percentage basis.
                 var slot = available + edges + margin.Horizontal;
-                var (w, h) = _inline.ResolveReplacedSize(image, slot, IntrinsicSizes.PercentageBasis(containerWidth), containerHeight);
+                var (w, h) = _inline.ResolveReplacedSize(image, slot, IntrinsicSizes.PercentageBasis(containerWidth), containerHeight, slot);
                 content = w;
                 height = h + image.Padding.Vertical + image.Border.Vertical;
                 SetCollapsedMargins(image, separatesBottom: true, zeroHeight: false);
@@ -1731,7 +1759,7 @@ internal sealed partial class BlockLayout
             containing = outer;
         }
 
-        if (containing is null || !IsBlockFlowWithoutFormattingContext(containing))
+        if (containing is null || IntrinsicSizes.VerticalInlineAxis(containing) || !IsBlockFlowWithoutFormattingContext(containing))
         {
             return top + bottom;
         }
@@ -1797,7 +1825,7 @@ internal sealed partial class BlockLayout
     // Stretch resolution for boxes outside block flow (inline-level, replaced
     // and positioned boxes): the containing block size and its percentage
     // basis are the same definite length, and margins never collapse.
-    private static double? StretchInlineSize(Box.Box box, CssValue? value, double? available, double? percentageBasis, Size? viewport, bool horizontal)
+    internal static double? StretchInlineSize(Box.Box box, CssValue? value, double? available, double? percentageBasis, Size? viewport, bool horizontal)
     {
         if (IsStretchKeyword(value))
         {
@@ -2008,7 +2036,7 @@ internal sealed partial class BlockLayout
         double? maxWidth;
         if (_intrinsicInlineProbe && box is not ImageBox && IntrinsicSizes.ContainsPercentage(maxValue))
         {
-            maxWidth = null;
+            maxWidth = maxValue is CssFunctionValue { Name: "fit-content" } ? MaxContentWidth(box, containerWidth) : null;
         }
         else if (IsStretchKeyword(maxValue))
         {
@@ -2060,8 +2088,9 @@ internal sealed partial class BlockLayout
         double minWidth;
         if (_intrinsicInlineProbe && box is not ImageBox && IntrinsicSizes.ContainsPercentage(minValue))
         {
-            minWidth = ContentBoxSize(box,
-                ResolveLength(box.Style, PropertyId.MinWidth, 0, _viewport), horizontal: true) ?? 0;
+            minWidth = minValue is CssFunctionValue { Name: "fit-content" }
+                ? MinContentWidth(box, containerWidth)
+                : ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, 0, _viewport), horizontal: true) ?? 0;
         }
         else if (IsStretchKeyword(minValue))
         {
@@ -2142,23 +2171,11 @@ internal sealed partial class BlockLayout
                 resolved = box is ImageBox { Natural: NaturalDimensions.RatioOnly }
                     ? available : FitContentWidth(box, available, containerWidth, definiteHeight);
                 return true;
-            case CssFunctionValue { Name: "fit-content" } f when f.Arguments.Count == 1:
-                {
-                    // fit-content(size) = min(max-content, max(min-content, size)).
-                    double? size = f.Arguments[0] switch
-                    {
-                        CssLength len => ToPx(len, _viewport),
-                        CssPercentage pct => IntrinsicSizes.PercentageBasis(containerWidth) * pct.Value / 100d,
-                        _ => null,
-                    };
-                    if (size is { } s)
-                    {
-                        resolved = FitContentWidth(box, s, containerWidth, definiteHeight);
-                        return true;
-                    }
-                    resolved = 0;
-                    return false;
-                }
+            case CssFunctionValue { Name: "fit-content", Arguments: [var argument] }
+                when ResolveLength(argument, IntrinsicSizes.PercentageBasis(containerWidth), _viewport, allowAuto: true) is { } length:
+                var stretch = StretchContentFromMarginBox(box, Math.Max(0, length), StretchMargin(box, horizontal: true), horizontal: true);
+                resolved = FitContentWidth(box, stretch, containerWidth, definiteHeight);
+                return true;
             default:
                 resolved = 0;
                 return false;
@@ -2410,13 +2427,13 @@ internal sealed partial class BlockLayout
         }
 
         double? minWidth = null;
-        if (ContentBoxSize(box, ResolveHeight(box.Style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } minHeight)
+        if (ResolveMinHeight(box, containerHeight) is { } minHeight)
         {
             minWidth = IntrinsicSizes.RatioContentWidth(box, minHeight, ratio);
         }
 
         double? maxWidth = null;
-        if (ContentBoxSize(box, ResolveMaxLength(box.Style, PropertyId.MaxHeight, containerHeight, _viewport), horizontal: false) is { } maxHeight)
+        if (ResolveMaxHeight(box, containerHeight) is { } maxHeight)
         {
             maxWidth = IntrinsicSizes.RatioContentWidth(box, maxHeight, ratio);
         }

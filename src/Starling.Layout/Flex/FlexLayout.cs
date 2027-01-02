@@ -570,6 +570,7 @@ internal sealed partial class FlexLayout
             ref var item = ref items[i];
             usedMain += item.MainOuter;
             var crossSelf = MeasureCrossSize(item.Box, props, item.MainSize, containerWidth, crossSize, item.MainDefinite);
+            item.UnclampedCrossSize = crossSelf;
             item.CrossSize = item.ClampCross(crossSelf);
             var extent = item.CrossSize + item.CrossPad;
             var outer = extent + item.CrossMargin;
@@ -624,6 +625,20 @@ internal sealed partial class FlexLayout
         // §8.3). Stretch grows auto-cross items to the line.
         for (var i = start; i < end; i++)
         {
+            // A wrapped line can grow beyond the container. Only stretch bounds
+            // use the final line size. Percentages still refer to the container.
+            ref var item = ref items[i];
+            var horizontal = !props.Axes.MainIsHorizontal;
+            var minStretch = BlockLayout.IsStretchKeyword(item.Box.Style?.Get(horizontal ? PropertyId.MinWidth : PropertyId.MinHeight));
+            var maxStretch = BlockLayout.IsStretchKeyword(item.Box.Style?.Get(horizontal ? PropertyId.MaxWidth : PropertyId.MaxHeight));
+            if (minStretch || maxStretch)
+            {
+                var space = Math.Max(0, lineCrossSize - item.CrossPad - item.CrossMargin);
+                var min = minStretch ? space : item.CrossLimits.Min;
+                item.CrossLimits = (min, Math.Max(min, maxStretch ? space : item.CrossLimits.Max));
+                item.CrossSize = item.ClampCross(item.UnclampedCrossSize);
+            }
+
             // An item with an auto cross margin does not stretch (§8.1).
             var (crossAutoStart, crossAutoEnd) = AutoMargins(items[i].Box, props.Axes.MainIsHorizontal, mainAxis: false);
             if ((items[i].Props.AlignSelf ?? props.Align).Value == AlignItems.Stretch
@@ -1168,6 +1183,7 @@ internal sealed partial class FlexLayout
         /// never grows past this.</summary>
         public double MaxMain;
         public (double Min, double Max) CrossLimits;
+        public double UnclampedCrossSize;
         /// <summary>Item's definite content-box cross size, or null for an
         /// indefinite cross size.</summary>
         public double? DefiniteCross;
@@ -1310,7 +1326,7 @@ internal sealed partial class FlexLayout
             }
 
             double content;
-            if (percentageBasis is { } available && value is CssKeyword { Name: "stretch" } or CssCalcSize { SizingBasis: CssKeyword { Name: "stretch" } })
+            if (percentageBasis is { } available && (BlockLayout.IsStretchKeyword(value) || value is CssCalcSize { SizingBasis: CssKeyword { Name: "stretch" } }))
             {
                 var edges = horizontal ? child.Margin.Horizontal + child.Border.Horizontal + child.Padding.Horizontal
                     : child.Margin.Vertical + child.Border.Vertical + child.Padding.Vertical;
@@ -2299,7 +2315,8 @@ internal sealed partial class FlexLayout
         // A cyclic percentage cross size behaves as auto for sizing, but its
         // computed value is not auto, so align-self: stretch does not stretch
         // it (CSS Box Alignment 3 §5.3).
-        return child.Style.Get(crossProperty) is CssKeyword { Name: "auto" or "stretch" };
+        var value = child.Style.Get(crossProperty);
+        return value is CssKeyword { Name: "auto" } || BlockLayout.IsStretchKeyword(value);
     }
 
     private bool MainSizeIsDefinite(Box.Box child, FlexContainerProps props, double? containerHeight, bool mainIsDefinite)

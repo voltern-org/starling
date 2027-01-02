@@ -16,6 +16,7 @@ internal sealed class IntrinsicSizeObserver
     {
         internal double? Inline;
         internal double? Block;
+        internal bool Offscreen;
     }
 
     private static readonly ConditionalWeakTable<Element, Dimensions> Sizes = new();
@@ -28,7 +29,8 @@ internal sealed class IntrinsicSizeObserver
 
     internal static double? Read(Box.Box box, bool horizontal)
     {
-        if (box.Element is not null && box.SkipsContents(box.Style) && Sizes.TryGetValue(box.Element, out var dimensions))
+        if (box.Element is not null && Sizes.TryGetValue(box.Element, out var dimensions)
+            && (box.SkipsContents(box.Style) || (dimensions.Offscreen && box.Style?.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" })))
         {
             return horizontal != IntrinsicSizes.VerticalInlineAxis(box) ? dimensions.Inline : dimensions.Block;
         }
@@ -72,8 +74,9 @@ internal sealed class IntrinsicSizeObserver
         }
     }
 
-    internal void Snapshot(Dictionary<Element, Box.Box> boxes)
+    internal bool Snapshot(Dictionary<Element, Box.Box> boxes, Func<Box.Box, bool> offscreen)
     {
+        var refresh = false;
         Prune(boxes, rendering: true);
         foreach (var (element, box) in boxes)
         {
@@ -90,6 +93,15 @@ internal sealed class IntrinsicSizeObserver
 
             var size = Sizes.GetOrCreateValue(element);
             _recorded.Add(element);
+            var wasOffscreen = size.Offscreen;
+            size.Offscreen = offscreen(box);
+            if (style.Get(PropertyId.ContentVisibility) is CssKeyword { Name: "auto" } && wasOffscreen)
+            {
+                // The current layout still uses the remembered size. Measure
+                // the fallback on the first fresh layout after re-entry.
+                refresh |= !size.Offscreen;
+                continue;
+            }
             var (width, height) = UnfragmentedSize(box);
             width = Math.Max(0, width - box.Padding.Horizontal - box.Border.Horizontal);
             height = Math.Max(0, height - box.Padding.Vertical - box.Border.Vertical);
@@ -97,6 +109,7 @@ internal sealed class IntrinsicSizeObserver
             size.Inline = axes.Inline ? (vertical ? height : width) : null;
             size.Block = axes.Block ? (vertical ? width : height) : null;
         }
+        return refresh;
     }
 
     // The union of a fragmented box includes space between columns. Use

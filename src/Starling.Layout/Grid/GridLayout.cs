@@ -472,6 +472,7 @@ internal sealed partial class GridLayout
             // neither inline margin is auto; otherwise the item takes its
             // fit-content size.
             var explicitW = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true), horizontal: true)
+                ?? BlockLayout.StretchInlineWidth(item, cellW, cellW, _viewport)
                 ?? fixedW[i];
             var inlineAutoMargin = autoMargin[i].Left || autoMargin[i].Right;
             if (subgridItems?[i].Columns == true)
@@ -764,6 +765,7 @@ internal sealed partial class GridLayout
             // In rows sized as if empty, a stretched item spanning an auto
             // row keeps its content-based minimum height (css-grid-2 §6.6).
             var contentH = areaHeight[i]
+                ?? BlockLayout.StretchInlineHeight(item, cellH, cellH, _viewport)
                 ?? (effA[i] == Align.Stretch
                     ? Math.Max(emptyRows && SpansAutoMin(rowTracks, p.Row, p.RowSpan) ? blockContent[i] : 0, cellH - pad[i].V - margin.Vertical)
                     : blockContent[i]);

@@ -859,7 +859,7 @@ Use `anchor-name` to name a box. `anchor-scope` limits where that name is visibl
 
 When an inline anchor wraps or splits around a block, its bounds span the fragments that hold its content. An empty opening on the previous line does not extend those bounds.
 
-`size`, `min-size` and `max-size` set both physical dimensions. In block flow, `stretch` fills the available space with the margin box. `stretch()` sets that box to a length or percentage. `margin-trim` trims child margins at the selected block edges.
+`size`, `min-size` and `max-size` set both physical dimensions. In block flow, `stretch` fills the available space with the margin box. `stretch()` sets that box to a length or percentage. `fit-content()` uses the same margin box, then limits the content width to the range from `min-content` to `max-content`. `margin-trim` trims child margins at the selected block edges.
 
 `line-clamp` limits the lines in a block. The legacy `-webkit-line-clamp` form needs a vertical `-webkit-box` or `-webkit-inline-box`.
 

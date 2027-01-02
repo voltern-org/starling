@@ -33,6 +33,8 @@ internal sealed partial class GridLayout
             BlockLayout.ResolveLength(container.Style, minId, basis, _viewport, allowAuto: true), axis.Horizontal);
         var max = BlockLayout.ContentBoxSize(container,
             BlockLayout.ResolveMaxLength(container.Style, maxId, basis, _viewport), axis.Horizontal);
+        min ??= BlockLayout.StretchInlineSize(container, container.Style?.Get(minId), null, basis, _viewport, axis.Horizontal);
+        max ??= BlockLayout.StretchInlineSize(container, container.Style?.Get(maxId), null, basis, _viewport, axis.Horizontal);
         return max is { } upper ? (Math.Max(upper, min ?? 0), false) : (min, true);
     }
 

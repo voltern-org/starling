@@ -2001,7 +2001,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
 
     private Layout.Block.IntrinsicSizeObserver? _intrinsicSizes;
     private Layout.Position.PositionFallbackObserver? _positionFallbacks;
-    private int _intrinsicLayout = -1;
+    private (int Layout, int Offset)? _intrinsicLayout;
 
     public void SnapshotIntrinsicSizes()
     {
@@ -2022,19 +2022,33 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
 
         EnsureFresh("intrinsic-size");
-        if (_intrinsicLayout == _layoutGeneration)
+        var inputs = (_layoutGeneration, _scrollState?.OffsetVersion ?? 0);
+        if (_intrinsicLayout == inputs)
         {
             return;
         }
 
-        _intrinsicLayout = _layoutGeneration;
+        _intrinsicLayout = inputs;
         if (trackPositions)
         {
             (_positionFallbacks ??= new()).Snapshot(_style, BoxByElement, GeneratedBoxes);
         }
-        if (trackSizes)
+        if (trackSizes && (_intrinsicSizes ??= new()).Snapshot(BoxByElement, Offscreen))
         {
-            (_intrinsicSizes ??= new()).Snapshot(BoxByElement);
+            _document.InvalidateScrollQueries();
+            EnsureFresh("intrinsic-size");
+        }
+
+        bool Offscreen(Box box)
+        {
+            if (_style is null || box.Element?.Contains(_document.FocusedElement) == true)
+            {
+                return false;
+            }
+
+            var bounds = _geometry.ToViewport(box).MapBounds(new Rect(0, 0, box.Frame.Width, box.Frame.Height));
+            var viewport = _style.MediaContext;
+            return bounds.Right < 0 || bounds.Bottom < 0 || bounds.X > viewport.ViewportWidthPx || bounds.Y > viewport.ViewportHeightPx;
         }
     }
 

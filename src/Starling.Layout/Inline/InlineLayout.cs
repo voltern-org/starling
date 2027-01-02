@@ -81,8 +81,8 @@ internal sealed partial class InlineLayout
     /// percentage heights resolve against <paramref name="percentageHeightBasis"/>:
     /// the containing block's definite height, or null when it is auto.
     /// </summary>
-    internal (double Width, double Height) ResolveBlockReplacedSize(ImageBox image, double availableWidth, double? percentageHeightBasis)
-        => ResolveReplacedSize(image, availableWidth, Block.IntrinsicSizes.PercentageBasis(availableWidth), percentageHeightBasis);
+    internal (double Width, double Height) ResolveBlockReplacedSize(ImageBox image, double availableWidth, double? percentageHeightBasis, double stretchWidth)
+        => ResolveReplacedSize(image, availableWidth, Block.IntrinsicSizes.PercentageBasis(availableWidth), percentageHeightBasis, stretchWidth);
 
     private double LayoutLines(Box.Box container, double availableWidth, bool measure, Block.FloatSpace? floats, bool verticalLines,
         BalanceProbe? balance = null, bool editableValue = false, bool firstParagraph = true)
@@ -2091,7 +2091,13 @@ internal sealed partial class InlineLayout
         }
         else
         {
-            contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight, naturalHeight);
+            var containedHeight = Block.IntrinsicSizes.ContainedHeight(box);
+            if (containedHeight is not null && box.Element is { LocalName: "select" } select && !HtmlFormControls.IsListBox(select)
+                && box.Style?.Get(PropertyId.ContainIntrinsicHeight) is CssKeyword { Name: "none" })
+            {
+                containedHeight = WidgetContentHeight(box, lineHeight);
+            }
+            contentHeight = ClampAtomicHeight(box, explicitHeight ?? containedHeight ?? contentHeight, naturalHeight);
         }
         Block.BlockLayout.AlignBlockContent(box, contentHeight, naturalHeight);
         if (HasControlTextLine(box))
@@ -2701,8 +2707,8 @@ internal sealed partial class InlineLayout
         // Only a cyclic percentage in the image's inline axis compresses to zero.
         var orthogonal = line.IsMinContentProbe && Block.IntrinsicSizes.VerticalInlineAxis(image);
         var (width, height) = line.VerticalLines
-            ? ResolveBlockReplacedSize(image, _percentageHeightBasis ?? availableWidth, availableWidth)
-            : ResolveReplacedSize(image, availableWidth, orthogonal ? null : Block.IntrinsicSizes.PercentageBasis(availableWidth), _percentageHeightBasis);
+            ? ResolveBlockReplacedSize(image, _percentageHeightBasis ?? availableWidth, availableWidth, _percentageHeightBasis ?? availableWidth)
+            : ResolveReplacedSize(image, availableWidth, orthogonal ? null : Block.IntrinsicSizes.PercentageBasis(availableWidth), _percentageHeightBasis, availableWidth);
         SetAtomicSize(image, width, height);
     }
 
@@ -2764,7 +2770,7 @@ internal sealed partial class InlineLayout
     /// when one axis is <c>auto</c>. Percentage min/max-height resolve against
     /// the containing block's definite height passed to <see cref="Layout(Box.Box, double, bool, bool, double?, Block.FloatSpace?)"/>.
     /// </summary>
-    internal (double Width, double Height) ResolveReplacedSize(ImageBox image, double availableWidth, double? basis, double? heightBasis)
+    internal (double Width, double Height) ResolveReplacedSize(ImageBox image, double availableWidth, double? basis, double? heightBasis, double stretchWidth)
     {
         var style = image.Style;
         // CSS Containment 2 §3.1. Replace the contained natural dimensions
@@ -2793,7 +2799,7 @@ internal sealed partial class InlineLayout
         // (css-sizing-3 §5.1), so the caller resolves padding and border first.
         // `stretch` fills the containing block in the inline axis, and
         // stretch(<length-percentage>) fits the margin box to its argument.
-        var specWContent = Block.BlockLayout.StretchInlineWidth(image, availableWidth, basis, _viewport)
+        var specWContent = Block.BlockLayout.StretchInlineWidth(image, stretchWidth, basis, _viewport)
             ?? Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
         // CSS 2.1 §10.5: a percentage height resolves against the containing
         // block's definite height and is auto without one.
@@ -2852,7 +2858,7 @@ internal sealed partial class InlineLayout
         }
         else if (Block.BlockLayout.IsStretchKeyword(maxWValue) || maxWValue is CssFunctionValue { Name: "stretch" })
         {
-            maxW = Block.BlockLayout.StretchInlineWidthBound(image, maxWValue, availableWidth, basis, _viewport) is { } bound ? bound + padH : null;
+            maxW = Block.BlockLayout.StretchInlineWidthBound(image, maxWValue, stretchWidth, basis, _viewport) is { } bound ? bound + padH : null;
         }
         else if (maxWValue is CssKeyword { Name: "none" })
         {
@@ -2868,7 +2874,7 @@ internal sealed partial class InlineLayout
         var minW = (Block.IntrinsicSizes.IsIntrinsicSizeKeyword(minWValue)
             ? intrinsicWidthR
             : Block.BlockLayout.IsStretchKeyword(minWValue) || minWValue is CssFunctionValue { Name: "stretch" }
-                ? Block.BlockLayout.StretchInlineWidthBound(image, minWValue, availableWidth, basis, _viewport) is { } minBound ? minBound + padH : (double?)null
+                ? Block.BlockLayout.StretchInlineWidthBound(image, minWValue, stretchWidth, basis, _viewport) is { } minBound ? minBound + padH : (double?)null
                 : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) is { } minContent ? minContent + padH : (double?)null) ?? 0;
 
         var widthForIntrinsicHeight = specWR is { } explicitWidth
