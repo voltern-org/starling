@@ -187,9 +187,14 @@ internal sealed partial class FlexLayout
         // ---- step 3: collect items into flex lines (CSS Flexbox §9.3) ----
         // A maximum can constrain line collection without making an auto
         // height definite for percentage bases.
-        var wrapLimit = !props.Axes.MainIsHorizontal && props.IsWrap && !mainIsDefinite
-            ? BlockLayout.ContentBoxSize(container, BlockLayout.ResolveMaxLength(container.Style, PropertyId.MaxHeight, null, _viewport), horizontal: false)
-            : null;
+        double? wrapLimit = null;
+        if (!props.Axes.MainIsHorizontal && props.IsWrap && !mainIsDefinite)
+        {
+            // Collect columns at the transferred height before measuring the
+            // tallest column for the automatic minimum (Flexbox §9.2).
+            wrapLimit = _block.TransferredHeight(container, containerWidth, null, contentHeight: 0)
+                ?? BlockLayout.ContentBoxSize(container, BlockLayout.ResolveMaxLength(container.Style, PropertyId.MaxHeight, null, _viewport), horizontal: false);
+        }
         // A second pass distributes the calculated height among the items.
         // The auto basis was indefinite when collecting lines (Flexbox §9.2).
         var calculatedAutoColumn = !props.Axes.MainIsHorizontal

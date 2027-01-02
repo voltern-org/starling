@@ -53,6 +53,11 @@ internal sealed partial class BlockLayout
             && IntrinsicSizes.TryGetPreferredRatio(box.Style, out var preferredRatio))
         {
             var ratioInline = IntrinsicSizes.RatioContentHeight(box, aspectWidth, preferredRatio);
+            if (box.Style?.Get(PropertyId.MinHeight) is CssKeyword { Name: "auto" }
+                && box.Style.Get(PropertyId.OverflowY) is not CssKeyword { Name: "hidden" or "scroll" or "auto" })
+            {
+                ratioInline = Math.Max(ratioInline, VerticalIntrinsicInlineSizes(box, resolvedWidth, aspectWidth).Min);
+            }
             return ClampHeight(box, ratioInline, available ?? fallback);
         }
         var (min, max) = VerticalIntrinsicInlineSizes(box, resolvedWidth);

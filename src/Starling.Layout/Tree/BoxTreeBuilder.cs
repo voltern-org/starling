@@ -546,7 +546,16 @@ internal sealed class BoxTreeBuilder
         }
 
         var boxStyle = elementStyle;
-        if (display == "inline" && IsInlineLevelBox(display, elementStyle, blockifyChildren)
+        if (element is { Namespace: Element.HtmlNamespace, LocalName: "button" } && TableBoxes.IsTableInternal(display))
+        {
+            // HTML §15.5.3: button layout uses a flow root, not a table part.
+            display = "flow-root";
+            boxStyle = elementStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
+            {
+                [PropertyId.Display] = new CssKeyword(display),
+            });
+        }
+        else if (display == "inline" && IsInlineLevelBox(display, elementStyle, blockifyChildren)
             && parentBox.Style is { } parentBoxStyle
             && ((elementStyle.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb")
                 != ((parentBoxStyle.Get(PropertyId.WritingMode) as CssKeyword)?.Name ?? "horizontal-tb"))
@@ -1837,22 +1846,22 @@ internal sealed class BoxTreeBuilder
             return NaturalBoxSize(resolved.Natural);
         }
 
-        var attrW = ParseDimensionAttribute(img.GetAttribute("width"));
-        var attrH = ParseDimensionAttribute(img.GetAttribute("height"));
+        var attrW = Dom.Svg.SvgViewport.AbsoluteLength(img.GetAttribute("width"));
+        var attrH = Dom.Svg.SvgViewport.AbsoluteLength(img.GetAttribute("height"));
         var natural = resolved.Natural;
-        if (attrW is { } w && attrH is { } h)
+        if (attrW is >= 0 && attrH is >= 0)
         {
-            return (w, h, NaturalDimensions.Size);
+            return NaturalBoxSize(NaturalSize.Partial(attrW, attrH, natural.Ratio));
         }
 
-        if (attrW is { } onlyW)
+        if (attrW is >= 0 and { } onlyW)
         {
             return natural.Ratio is { } r
                 ? (onlyW, onlyW / r, NaturalDimensions.Size)
                 : (onlyW, natural.Height ?? DefaultObjectHeight, NaturalDimensions.None);
         }
 
-        if (attrH is { } onlyH)
+        if (attrH is >= 0 and { } onlyH)
         {
             return natural.Ratio is { } r
                 ? (onlyH * r, onlyH, NaturalDimensions.Size)
@@ -1875,12 +1884,16 @@ internal sealed class BoxTreeBuilder
     private static (double Width, double Height, NaturalDimensions Natural) NaturalBoxSize(NaturalSize natural)
     {
         var (width, height) = natural.Concrete(DefaultObjectWidth, DefaultObjectHeight);
-        var sized = (natural.Width, natural.Height, natural.Ratio) switch
+        if (height == 0 && natural.Ratio is { } ratio)
         {
-            ({ }, { }, _) => NaturalDimensions.Size,
-            ({ }, null, { }) or (null, { }, { }) => NaturalDimensions.Size,
-            (null, null, { }) => NaturalDimensions.RatioOnly,
-            _ => NaturalDimensions.None,
+            height = width / ratio;
+        }
+
+        var sized = natural switch
+        {
+            { Ratio: null } => NaturalDimensions.None,
+            { Width: null, Height: null } => NaturalDimensions.RatioOnly,
+            _ => NaturalDimensions.Size,
         };
         return (width, height, sized);
     }

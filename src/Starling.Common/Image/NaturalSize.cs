@@ -3,8 +3,8 @@ namespace Starling.Common.Image;
 
 /// <summary>
 /// The natural dimensions of an image (CSS Images 3 §5.1): a natural width,
-/// height and aspect ratio, each of which may be missing. When both the width
-/// and the height are present the ratio is their quotient.
+/// height and aspect ratio, each of which may be missing. Two positive
+/// dimensions determine the ratio.
 /// </summary>
 public readonly record struct NaturalSize
 {
@@ -33,19 +33,17 @@ public readonly record struct NaturalSize
     }
 
     /// <summary>
-    /// Dimensions any of which may be missing. A negative or non-finite size
-    /// and a ratio that is not positive count as missing; a zero size is a
-    /// natural size. When both <paramref name="width"/> and
-    /// <paramref name="height"/> are present they decide the ratio, which is
-    /// missing when either is zero, and <paramref name="ratio"/> is ignored.
+    /// Negative or non-finite sizes count as missing. A zero dimension keeps
+    /// its size but cannot set the ratio. In that case an SVG viewBox can
+    /// still supply <paramref name="ratio"/>.
     /// </summary>
     public static NaturalSize Partial(double? width, double? height, double? ratio)
     {
         var w = ValidSize(width);
         var h = ValidSize(height);
-        if (w is { } both && h is { } other)
+        if (w is > 0 && h is > 0)
         {
-            return new NaturalSize(both, other, both > 0 && other > 0 ? both / other : null);
+            return new NaturalSize(w, h, w / h);
         }
 
         return new NaturalSize(w, h, ValidRatio(ratio));

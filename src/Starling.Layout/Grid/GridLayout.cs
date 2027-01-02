@@ -585,7 +585,7 @@ internal sealed partial class GridLayout
             else
             {
                 var content = _block.LayoutItem(item, inline[i], null, ParentTracks(i, null, null), measure: true, reuseHeight: !IsBaseline(aAlign[i]));
-                var natural = aspectHeight ?? _block.TransferredHeight(item, inline[i], null, content) ?? content;
+                var natural = item is ImageBox ? aspectHeight ?? content : _block.TransferredHeight(item, inline[i], null, content) ?? content;
                 blockContent[i] = _block.ClampHeight(item, natural, null, contentHeight: intrinsicBlock ?? natural);
             }
             effA[i] = explicitH.HasValue || HasIntrinsicHeight(item) || autoMargin[i].Top || autoMargin[i].Bottom
@@ -792,7 +792,11 @@ internal sealed partial class GridLayout
             }
             else
             {
-                _block.LayoutItem(item, contentW, contentH, ParentTracks(i, rowY, rowSizes));
+                // A content-based row measurement alone is not a definite
+                // percentage basis for the item's children (Grid 1 §6.2).
+                var definite = areaHeight[i].HasValue || hasExplicitH[i] || effA[i] == Align.Stretch
+                    || AspectRatioHeightFromWidth(item, contentW).HasValue;
+                _block.LayoutItem(item, contentW, definite ? contentH : null, ParentTracks(i, rowY, rowSizes));
             }
 
             var outerW = contentW + pad[i].H;
@@ -2306,7 +2310,7 @@ internal sealed partial class GridLayout
     /// </summary>
     private static double? AspectRatioHeightFromWidth(Box.Box item, double width)
     {
-        if (!IntrinsicSizes.TryGetPreferredRatio(item.Style, out var ratio)
+        if (!TryGetGridRatio(item, out var ratio, out _)
             || item.Style?.Get(PropertyId.OverflowY) is CssKeyword { Name: "auto" or "scroll" or "hidden" }
             || item.Style?.Get(PropertyId.Height) is not (null or CssKeyword { Name: "auto" or "min-content" or "max-content" or "fit-content" } or CssPercentage or CssCalc or CssCalcSize))
         {

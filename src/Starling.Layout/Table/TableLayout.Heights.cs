@@ -414,6 +414,12 @@ internal sealed partial class TableLayout
 
         foreach (var child in cell.Children)
         {
+            // Anonymous line containers do not establish a percentage basis.
+            if (child is Box.AnonymousBlockBox && ResolveCellContents(child, tableHasHeight: true))
+            {
+                return true;
+            }
+
             if (child.Style is { } style && (style.Get(PropertyId.Height) is CssPercentage or CssCalc
                 || style.Get(PropertyId.MinHeight) is CssPercentage or CssCalc
                 || style.Get(PropertyId.MaxHeight) is CssPercentage or CssCalc))

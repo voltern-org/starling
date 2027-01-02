@@ -82,8 +82,18 @@ public static class SvgViewport
     /// for a missing, invalid, relative or percentage length.</summary>
     public static double? AbsoluteLength(string? text) => Absolute(text);
 
-    private static double? Absolute(string? text) =>
-        SvgValueParser.TryParseLength(text, out var length) && SvgLengthValue.AbsoluteScale(length.Unit) is { } scale
+    private static double? Absolute(string? text)
+    {
+        // CSS Values 4 §6.2 defines Q, which has no SVGLength IDL unit.
+        var span = text.AsSpan().Trim();
+        var index = 0;
+        if (span is [.., 'Q' or 'q'] && SvgValueParser.TryReadNumber(span, ref index, out var number) && index == span.Length - 1)
+        {
+            return number * (96 / 101.6);
+        }
+
+        return SvgValueParser.TryParseLength(text, out var length) && SvgLengthValue.AbsoluteScale(length.Unit) is { } scale
             ? length.Number * scale
             : null;
+    }
 }

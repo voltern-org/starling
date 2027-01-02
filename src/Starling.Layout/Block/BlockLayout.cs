@@ -919,7 +919,7 @@ internal sealed partial class BlockLayout
     internal double InputContentWidth(Box.Box box) => _inline.InputContentWidth(box);
 
     internal (double Width, double Height) ReplacedSize(ImageBox image, double availableWidth)
-        => _inline.ResolveReplacedSize(image, availableWidth);
+        => _inline.ResolveBlockReplacedSize(image, availableWidth, null);
 
     /// <summary>
     /// Content height of a replaced box whose used content width is
@@ -1222,7 +1222,8 @@ internal sealed partial class BlockLayout
         // resolution below needs it.
         var explicitHeight = ClampedHeight(child, containerHeight)
             ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
-        var transferredWidth = TransferredWidth(child, explicitHeight);
+        var cyclic = _intrinsicInlineProbe && IntrinsicSizes.ContainsPercentage(child.Style?.Get(PropertyId.Width));
+        var transferredWidth = TransferredWidth(child, explicitHeight, cyclic);
         var preferredWidth = transferredWidth;
         var justification = BlockJustification.For(child);
         if (justification.Position == "stretch" && child.Style?.Get(PropertyId.Width) is CssKeyword { Name: "auto" })
@@ -1300,7 +1301,7 @@ internal sealed partial class BlockLayout
         double? childPercentageBasis = explicitHeight;
         if (childPercentageBasis is null)
         {
-            if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var childRatio))
+            if (!IntrinsicSizes.IsProbe(width) && IntrinsicSizes.TryGetPreferredRatio(child.Style, out var childRatio))
             {
                 childPercentageBasis = IntrinsicSizes.RatioContentHeight(child, width, childRatio);
             }
@@ -1391,7 +1392,9 @@ internal sealed partial class BlockLayout
             double content;
             if (child is ImageBox image)
             {
-                var (w, h) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
+                // Floats narrow the available margin box, not the percentage basis.
+                var slot = available + edges + margin.Horizontal;
+                var (w, h) = _inline.ResolveReplacedSize(image, slot, IntrinsicSizes.PercentageBasis(containerWidth), containerHeight);
                 content = w;
                 height = h + image.Padding.Vertical + image.Border.Vertical;
                 SetCollapsedMargins(image, separatesBottom: true, zeroHeight: false);
@@ -1952,6 +1955,7 @@ internal sealed partial class BlockLayout
         var basis = IntrinsicSizes.PercentageBasis(containerWidth);
         var stretch = Math.Max(0, stretchAvailable ?? available);
         var ratioTransfer = WidthDependsOnRatio(box.Style)
+            || _intrinsicInlineProbe && IntrinsicSizes.ContainsPercentage(box.Style?.Get(PropertyId.Width))
             ? AspectRatioTransferToWidth(box, containerHeight) : null;
 
         // css-sizing-4 §5.3: a definite minimum/maximum block size transfers
@@ -2168,7 +2172,7 @@ internal sealed partial class BlockLayout
     /// </summary>
     internal double MinContentWidth(Box.Box box, double containerWidth = IntrinsicSizes.ProbeWidth, double? definiteHeight = null)
     {
-        if (IntrinsicSizes.ContainedWidth(box) is { } contained)
+        if ((IntrinsicSizes.ContainedWidth(box) ?? box.TextControlWidth) is { } contained)
         {
             return contained;
         }
@@ -2386,6 +2390,7 @@ internal sealed partial class BlockLayout
     private static bool IsInlineBlockForIntrinsicProbe(Box.Box box)
         => box is InlineBox { Element: not null }
             && box.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" }
+            && !InlineLayout.HasBlockLevelChild(box)
             && !IsFlexContainer(box.Style) && !IsGridContainer(box.Style) && !Table.TableLayout.IsTable(box);
 
     // True when width is auto or an intrinsic sizing keyword, so a definite
@@ -2523,11 +2528,10 @@ internal sealed partial class BlockLayout
     /// </summary>
     private double AutoHeight(Box.Box box, double width, double? containerHeight, ref double contentHeight, bool measure, bool reuseHeight)
     {
-        var ratioBox = IntrinsicSizes.TryGetPreferredRatio(box.Style, out _);
-        var ratioBlockExtent = ratioBox
-            ? (IsFlexContainer(box.Style) || IsGridContainer(box.Style) ? 0
-                : !double.IsNaN(box.IntrinsicBlockExtent) ? box.IntrinsicBlockExtent : contentHeight)
-            : contentHeight;
+        // Flex and grid return their content extent directly. Block flow
+        // records it before the preferred ratio affects the used height.
+        var ratioBlockExtent = IsFlexContainer(box.Style) || IsGridContainer(box.Style) || double.IsNaN(box.IntrinsicBlockExtent)
+            ? contentHeight : box.IntrinsicBlockExtent;
         var transferred = TransferredHeight(box, width, containerHeight, ratioBlockExtent);
         var contained = IntrinsicSizes.ContainedHeight(box);
         var natural = transferred ?? contained ?? contentHeight;
@@ -2549,7 +2553,7 @@ internal sealed partial class BlockLayout
         {
             contentHeight = LayoutContents(box, width, height, measure, reuseHeight, floats: null, quirkHeight: containerHeight);
         }
-        else if (transferred is not null && !IsFlexContainer(box.Style) && !IsGridContainer(box.Style))
+        else if (transferred is not null && !IntrinsicSizes.IsProbe(width) && !IsFlexContainer(box.Style) && !IsGridContainer(box.Style))
         {
             // A height transferred from a definite width through aspect-ratio
             // is definite (css-sizing-4 §5), so the children's percentage

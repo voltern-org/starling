@@ -1482,6 +1482,25 @@ internal sealed partial class ImageSharpBackend : IDisposable
             return;
         }
 
+        // Align a complete image with its background. A viewBox that already
+        // fits must not acquire letterboxing when we round the viewport.
+        if (item.Bounds == item.ImageRect && current is { A: 1, B: 0, C: 0, D: 1 })
+        {
+            var bounds = SnappedLayoutRect(item.Bounds, scale, current, snapTableCells: false);
+            if (bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                return;
+            }
+
+            if (bounds != item.Bounds)
+            {
+                var image = item.Image is Svg.SvgImage { ViewBox: { } box } svg
+                    && box.Width * item.Bounds.Height == box.Height * item.Bounds.Width
+                    ? svg.ForImageElement() : item.Image;
+                item = new DrawVectorImage(bounds, image, bounds);
+            }
+        }
+
         var (width, height, deviceScale) = item.RasterSize(current, scale);
         // The draw copies the pixels it shows into the images it composites,
         // so the borrow ends with this method.
@@ -1751,10 +1770,13 @@ internal sealed partial class ImageSharpBackend : IDisposable
         => new(ToRectF(r));
 
     private static RectanglePolygon ToSnappedLayoutRectPath(LayoutRect rect, float scale, Matrix2D transform, bool snapTableCells)
+        => ToRectPath(SnappedLayoutRect(rect, scale, transform, snapTableCells));
+
+    private static LayoutRect SnappedLayoutRect(LayoutRect rect, float scale, Matrix2D transform, bool snapTableCells)
     {
         if (transform.B != 0 || transform.C != 0 || transform.A == 0 || transform.D == 0)
         {
-            return ToRectPath(rect);
+            return rect;
         }
 
         // Snap in device space, then map the edges back to the canvas's local space.
@@ -1778,7 +1800,7 @@ internal sealed partial class ImageSharpBackend : IDisposable
         var y = Snap(rect.Y, transform.D, transform.F);
         var right = Snap(rect.Right, transform.A, transform.E);
         var bottom = Snap(rect.Bottom, transform.D, transform.F);
-        return new RectanglePolygon((float)x, (float)y, (float)(right - x), (float)(bottom - y));
+        return new LayoutRect(x, y, right - x, bottom - y);
     }
 
     private static Color ToColor(CssColor c)
