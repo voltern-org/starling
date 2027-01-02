@@ -55,6 +55,10 @@ In a page session, same-origin windows share the `Symbol.for()` registry. Each f
 
 An iframe script can replace `window.parent` with a local value. This leaves the frame hierarchy and `window.top` unchanged.
 
+An iframe can use `frame-sizing` to fit one axis to its content. The child must set `<meta name="responsive-embedded-sizing" content="allow-origins='self'">` before the parser starts the body. Use an explicit list of parent origins to allow other sites.
+
+Starling measures the child at `DOMContentLoaded` and `load`. The child can call `window.requestResize()` after later changes. The call throws `NotAllowedError` if the document lacks permission. CSS `zoom` scales the frame on screen. The child still measures its viewport in its own CSS pixels.
+
 ## Parsed-source cache
 
 Script and module loads parse through a `ParsedSourceCache`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.

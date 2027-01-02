@@ -1009,6 +1009,7 @@ public static partial class IFrameBinding
 
         document.ApplySandboxingFlags(sandboxingFlags);
         ResourcePreloads.SetLinkHeader(document, linkHeader);
+        var hadSize = ctx.Frame.EmbeddedSize.HasValue;
         AssignDocument(ctx, document, url, sandboxingFlags, creatorOrigin is { IsOpaque: true } ? creatorOrigin : null,
             permissionsPolicy, pending);
 
@@ -1023,6 +1024,25 @@ public static partial class IFrameBinding
             EnvironmentPolicies.OpenForResponse(document, url, policies);
         }
 
+        // Give the container a rendering opportunity for a reset viewport
+        // before a new origin can block the loop with parser scripts.
+        if (hadSize && ctx.Frame.EmbeddedSize is null && XhrBinding.LoopFor(parent.Realm) is { } loop)
+        {
+            loop.QueueRenderingStep(() =>
+            {
+                WindowBinding.LayoutHostForRealm(parent.Realm)?.GetFrameViewportSize(ctx.Frame);
+                PostToContainer(parent.Realm, () =>
+                {
+                    if (lifetime.IsCancellationRequested || ctx.Document != document)
+                    {
+                        loaded();
+                        return;
+                    }
+                    RunFrameDocument(ctx, parent, url, input, lifetime, loaded);
+                });
+            });
+            return;
+        }
         RunFrameDocument(ctx, parent, url, input, lifetime, loaded);
     }
 
