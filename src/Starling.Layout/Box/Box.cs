@@ -160,6 +160,13 @@ public abstract class Box
     internal bool InlineSizeIsContentBased { get; set; }
 
     /// <summary>
+    /// A minimum content inline size transferred from a definite block-size
+    /// constraint through a preferred aspect ratio, recorded by the last
+    /// layout probe for intrinsic contribution walks.
+    /// </summary>
+    internal double? IntrinsicTransferredMinWidth { get; set; }
+
+    /// <summary>
     /// Bottom border edge of the last in-flow child after block layout, before
     /// any trailing margin is added to the parent's content height. Used for
     /// the automatic minimum block size of a ratio-dependent box.

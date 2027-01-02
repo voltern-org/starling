@@ -1251,6 +1251,7 @@ internal sealed partial class BlockLayout
         // resolution below needs it.
         var explicitHeight = ClampedHeight(child, containerHeight)
             ?? OrthogonalInlineSize(child, containerWidth, containerHeight);
+        child.IntrinsicTransferredMinWidth = null;
         var cyclic = _intrinsicInlineProbe && IntrinsicSizes.ContainsPercentage(child.Style?.Get(PropertyId.Width));
         var transferredWidth = TransferredWidth(child, explicitHeight, cyclic);
         var preferredWidth = transferredWidth;
@@ -2165,6 +2166,7 @@ internal sealed partial class BlockLayout
             tentative = minWidth;
         }
 
+        box.IntrinsicTransferredMinWidth = transferredMin;
         return Math.Max(0, tentative);
     }
 
@@ -2215,6 +2217,15 @@ internal sealed partial class BlockLayout
     /// </summary>
     internal double MinContentWidth(Box.Box box, double containerWidth = IntrinsicSizes.ProbeWidth, double? definiteHeight = null)
     {
+        // css-sizing-3 §5.2.2: a range control is a compressible replaced
+        // element. A cyclic percentage preferred inline size contributes zero;
+        // an automatic width keeps its track width as its min-content size.
+        if (Inline.InlineLayout.IsRangeInput(box.Element))
+        {
+            return box.Style?.Get(PropertyId.Width) is CssPercentage or CssCalc or CssCalcSize
+                ? 0 : Math.Max(0, _inline.InputContentWidth(box));
+        }
+
         if ((IntrinsicSizes.ContainedWidth(box) ?? box.TextControlWidth) is { } contained)
         {
             return contained;

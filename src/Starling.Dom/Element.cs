@@ -706,6 +706,9 @@ public class Element : Node
     {
         if (OwnerDocument is { } document)
         {
+            // Script layout reuses boxes across reads with no style changes.
+            // A new embedded document or size changes the box without changing CSS.
+            document.NoteStyleInputChange();
             document.BumpMutationVersion();
             document.BumpLayoutInvalidationVersion();
             document.BumpRenderInvalidationVersion();

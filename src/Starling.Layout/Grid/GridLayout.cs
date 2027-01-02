@@ -771,7 +771,15 @@ internal sealed partial class GridLayout
                     : blockContent[i]);
             if (subgridItems?[i].Rows != true)
             {
-                var intrinsicBlock = HasIntrinsicBlockSize(item) ? _block.IntrinsicBlockSize(item, contentW) : (double?)null;
+                // Grid §6.6: an indefinite percentage preferred or maximum
+                // block size caps a compressible replaced item's automatic
+                // minimum size at zero, so an intrinsic min-height does not
+                // floor the resolved height.
+                var cyclicBlock = Inline.InlineLayout.IsRangeInput(item.Element)
+                    && (IntrinsicSizes.ContainsPercentage(item.Style?.Get(PropertyId.Height))
+                        || IntrinsicSizes.ContainsPercentage(item.Style?.Get(PropertyId.MaxHeight)));
+                var intrinsicBlock = HasIntrinsicBlockSize(item) && !cyclicBlock
+                    ? _block.IntrinsicBlockSize(item, contentW) : (double?)null;
                 contentH = _block.ClampHeight(item, contentH, cellH, contentHeight: intrinsicBlock);
             }
 

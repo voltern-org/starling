@@ -2284,7 +2284,7 @@ internal sealed partial class InlineLayout
         if (IsTextEntryInput(box.Element))
         {
             var entryWidth = InputContentWidth(box);
-            if (SizesToContent(box))
+            if (SizesWidthToContent(box))
             {
                 box.TextControlWidth = entryWidth;
             }
@@ -2415,7 +2415,7 @@ internal sealed partial class InlineLayout
             return 0;
         }
 
-        if (SizesToContent(box) && box.Element is { } control && HtmlFormControls.IsTextControl(control))
+        if (SizesWidthToContent(box) && box.Element is { } control && HtmlFormControls.IsTextControl(control))
         {
             return ContentSizedInputWidth(box);
         }
@@ -2558,6 +2558,15 @@ internal sealed partial class InlineLayout
         {
             max = Block.BlockLayout.ContentBoxSize(
                 box, Block.BlockLayout.ResolveMaxLength(box.Style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
+            // While measuring min-content, a range control keeps its track
+            // width under a percentage max-width, which resolves against the
+            // indefinite containing block.
+            if (max is not null && IsRangeInput(box.Element)
+                && Block.IntrinsicSizes.ContainsPercentage(maxValue)
+                && _lineStates.Count > 0 && _lineStates.Peek().IsMinContentProbe)
+            {
+                max = null;
+            }
         }
 
         if (max is { } mx && width > mx)
@@ -2584,6 +2593,15 @@ internal sealed partial class InlineLayout
         var available = Block.IntrinsicSizes.IsProbe(availableWidth)
             ? availableWidth
             : Math.Max(0, availableWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+        if (IsRangeInput(box.Element))
+        {
+            // A range control is a replaced element whose intrinsic inline size
+            // is its track width, or zero under a cyclic percentage width.
+            var cyclicWidth = box.Style?.Get(PropertyId.Width) is CssPercentage or CssCalc or CssCalcSize;
+            return value is CssKeyword { Name: "min-content" } && cyclicWidth
+                ? 0 : Math.Max(0, InputContentWidth(box));
+        }
+
         var viewport = _viewport ?? new Size(availableWidth, 0);
         var measureBlock = FloatLayout ?? new Block.BlockLayout(_measurer, viewport, _hasFirstLetterRules);
         double Min()

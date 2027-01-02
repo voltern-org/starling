@@ -49,7 +49,7 @@ internal sealed partial class GridLayout
 
     private static bool NeedIntrinsicMinima(TrackDef[] tracks, double? available)
         => available.HasValue || Array.Exists(tracks, static t => t.MaxKind is SizeKind.FitContent or SizeKind.MinContent
-            || t.MinKind == SizeKind.MinContent);
+            || t.MinKind is SizeKind.MinContent or SizeKind.Auto);
 
     private readonly record struct TrackInput(int First, int Last, int Span, double Minimum, double MinContent,
         double Maximum, double WithoutAuto, bool WholeSubgrid = false)

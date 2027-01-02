@@ -120,6 +120,7 @@ Package {
             "starling_html_resource_type",
             "starling_html_selection",
             "starling_selection_order_i32",
+            "starling_sizing_aspect_transfer",
             "starling_html_switch",
             "starling_html_text_kind",
             "starling_html_select_update",

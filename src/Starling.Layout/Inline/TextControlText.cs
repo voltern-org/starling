@@ -37,7 +37,7 @@ internal sealed partial class InlineLayout
     /// average character widths. Scrollbars overlay the content, so they add nothing.</summary>
     internal double TextareaContentWidth(Box.Box textarea)
     {
-        if (SizesToContent(textarea))
+        if (SizesWidthToContent(textarea))
         {
             return ContentSizedTextareaWidth(textarea);
         }
@@ -80,7 +80,7 @@ internal sealed partial class InlineLayout
     /// the line height.</summary>
     internal double TextareaContentHeight(Box.Box textarea)
     {
-        if (SizesToContent(textarea) && textarea.TextControlHeight is { } laid)
+        if (SizesHeightToContent(textarea) && textarea.TextControlHeight is { } laid)
         {
             return laid;
         }
@@ -173,6 +173,12 @@ internal sealed partial class InlineLayout
     internal static bool SizesToContent(Box.Box control)
         => control.Style?.Get(PropertyId.FieldSizing) is CssKeyword { Name: "content" };
 
+    internal static bool SizesWidthToContent(Box.Box control)
+        => SizesToContent(control) || Block.IntrinsicSizes.IsIntrinsicSizeKeyword(control.Style?.Get(PropertyId.Width));
+
+    internal static bool SizesHeightToContent(Box.Box control)
+        => SizesToContent(control) || Block.IntrinsicSizes.IsIntrinsicSizeKeyword(control.Style?.Get(PropertyId.Height));
+
     // A control sized to its text leaves room for the caret after the text, as Chrome does.
     private const double ContentSizedCaretWidth = 1;
 
@@ -193,7 +199,7 @@ internal sealed partial class InlineLayout
         var text = FindRun(control) is { } run
             && ControlRunFragment(run, control.Style, textControl: true, 0, fontSize, spec, 0) is { } fragment
             ? fragment.Width : 0;
-        return text + ContentSizedCaretWidth;
+        return text + (SizesToContent(control) ? ContentSizedCaretWidth : 0);
     }
 
     // The widest line of the textarea's text with no paragraph wrapped.
@@ -213,7 +219,7 @@ internal sealed partial class InlineLayout
             width = Math.Max(width, fragment.X + fragment.Width);
         }
 
-        return width + ContentSizedCaretWidth;
+        return width + (SizesToContent(textarea) ? ContentSizedCaretWidth : 0);
     }
 
     /// <summary>Lays out in place the run a laid-out textarea shows now, its value or its placeholder.

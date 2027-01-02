@@ -1072,7 +1072,7 @@ internal sealed partial class FlexLayout
         }
         else if (!horizontal && IntrinsicSizes.IsIntrinsicSizeKeyword(minValue))
         {
-            min = Math.Max(0, CrossIntrinsicHeight(child, containerWidth));
+            min = Math.Max(0, CrossIntrinsicHeight(child, IntrinsicSizes.ProbeWidth));
         }
         else if (BlockLayout.IsStretchKeyword(minValue) || minValue is CssFunctionValue { Name: "stretch" })
         {
@@ -1094,7 +1094,7 @@ internal sealed partial class FlexLayout
         }
         else if (!horizontal && IntrinsicSizes.IsIntrinsicSizeKeyword(maxValue))
         {
-            max = Math.Max(0, CrossIntrinsicHeight(child, containerWidth));
+            max = Math.Max(0, CrossIntrinsicHeight(child, IntrinsicSizes.ProbeWidth));
         }
         else if (BlockLayout.IsStretchKeyword(maxValue) || maxValue is CssFunctionValue { Name: "stretch" })
         {
@@ -1831,14 +1831,16 @@ internal sealed partial class FlexLayout
             }
 
             // Row flex: sum of items' outer natural widths + (n-1) * MainGap.
+            // A max-content size resolves cyclic percentages against an
+            // indefinite inline size, so the items measure under a probe.
             double sum = 0;
             foreach (var item in items)
             {
-                ResolveBoxModel(item, containerWidth);
+                ResolveBoxModel(item, IntrinsicSizes.ProbeWidth);
                 var itemProps = FlexParser.ParseItem(item.Style);
-                var limits = ResolveCrossLimits(item, props, containerWidth, crossHeight);
-                var itemCross = DefiniteCrossSize(item, itemProps, props, containerWidth, crossHeight, limits);
-                sum += ItemNaturalWidth(item, props, containerWidth, itemCross, crossHeight)
+                var limits = ResolveCrossLimits(item, props, IntrinsicSizes.ProbeWidth, crossHeight);
+                var itemCross = DefiniteCrossSize(item, itemProps, props, IntrinsicSizes.ProbeWidth, crossHeight, limits);
+                sum += ItemNaturalWidth(item, props, IntrinsicSizes.ProbeWidth, itemCross, crossHeight)
                        + item.Padding.Horizontal + item.Border.Horizontal
                        + item.Margin.Horizontal;
             }

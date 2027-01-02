@@ -1122,6 +1122,28 @@ internal static partial class BloodNative
         }
     }
 
+    [LibraryImport(Library, EntryPoint = "starling_sizing_aspect_transfer")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    private static partial int SizingAspectTransfer(Span<double> sizes, nuint length, int flags);
+
+    internal static bool TrySizingAspectTransfer(Span<double> sizes, bool borderBox, bool fromWidth)
+    {
+        if (!s_available || sizes.Length < 4)
+        {
+            return false;
+        }
+
+        try
+        {
+            return SizingAspectTransfer(sizes, (nuint)sizes.Length,
+                (borderBox ? 1 : 0) | (fromWidth ? 2 : 0)) == 1;
+        }
+        catch (Exception ex) when (LoadFailure(ex))
+        {
+            return false;
+        }
+    }
+
     [LibraryImport(Library, EntryPoint = "starling_absolute_alignment")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     private static partial int AbsoluteAlignment(ReadOnlySpan<ushort> position, nuint length, int flags, Span<double> sizes, nuint count);

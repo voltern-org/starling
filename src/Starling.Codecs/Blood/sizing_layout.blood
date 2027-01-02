@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace starling
+
+// CSS Sizing 4 §5.1: transfer a content-box extent across a preferred aspect
+// ratio, in the box that the ratio relates. Flags bit 0 selects border-box and
+// bit 1 transfers inline size to block size. sizes holds the source content
+// extent, ratio, and the horizontal and vertical padding plus border sums.
+// The transferred content extent overwrites sizes[0]. Returns 1 on success and
+// 0 for invalid input.
+@export("starling_sizing_aspect_transfer")
+pub fn sizing_aspect_transfer(mut sizes: [f64], flags: i32) -> i32 {
+    if sizes.len() < 4 || flags < 0 || flags > 3 {
+        return 0
+    }
+    let source = sizes[0]
+    let ratio = sizes[1]
+    let horizontal = sizes[2]
+    let vertical = sizes[3]
+    if !std.f64.is_finite(source) || source < 0.0 || !std.f64.is_finite(ratio) || ratio <= 0.0
+        || !std.f64.is_finite(horizontal) || horizontal < 0.0
+        || !std.f64.is_finite(vertical) || vertical < 0.0 {
+        return 0
+    }
+    let border_box = (flags & 1) != 0
+    let inline_to_block = (flags & 2) != 0
+    let result = 0.0
+    if inline_to_block {
+        if border_box {
+            result = std.f64.max(0.0, (source + horizontal) / ratio - vertical)
+        } else {
+            result = source / ratio
+        }
+    } else {
+        if border_box {
+            result = std.f64.max(0.0, (source + vertical) * ratio - horizontal)
+        } else {
+            result = source * ratio
+        }
+    }
+    if !std.f64.is_finite(result) {
+        return 0
+    }
+    sizes[0] = result
+    1
+}

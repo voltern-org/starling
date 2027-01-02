@@ -77,9 +77,21 @@ internal static class IntrinsicSizes
     /// boxes. <paramref name="box"/>'s padding and border must be resolved.
     /// </summary>
     internal static double RatioContentHeight(Box.Box box, double contentWidth, double ratio)
-        => UsesBorderBox(box)
-            ? Math.Max(0, ((contentWidth + box.Padding.Horizontal + box.Border.Horizontal) / ratio) - box.Padding.Vertical - box.Border.Vertical)
+    {
+        var borderBox = UsesBorderBox(box);
+        var horizontal = box.Padding.Horizontal + box.Border.Horizontal;
+        var vertical = box.Padding.Vertical + box.Border.Vertical;
+#if STARLING_BLOOD_ENGINE
+        Span<double> sizes = [contentWidth, ratio, horizontal, vertical];
+        if (Starling.Codecs.BloodNative.TrySizingAspectTransfer(sizes, borderBox, fromWidth: true))
+        {
+            return sizes[0];
+        }
+#endif
+        return borderBox
+            ? Math.Max(0, ((contentWidth + horizontal) / ratio) - vertical)
             : contentWidth / ratio;
+    }
 
     /// <summary>
     /// The content width that <paramref name="ratio"/> transfers from
@@ -87,9 +99,21 @@ internal static class IntrinsicSizes
     /// <see cref="RatioContentHeight"/>.
     /// </summary>
     internal static double RatioContentWidth(Box.Box box, double contentHeight, double ratio)
-        => UsesBorderBox(box)
-            ? Math.Max(0, ((contentHeight + box.Padding.Vertical + box.Border.Vertical) * ratio) - box.Padding.Horizontal - box.Border.Horizontal)
+    {
+        var borderBox = UsesBorderBox(box);
+        var horizontal = box.Padding.Horizontal + box.Border.Horizontal;
+        var vertical = box.Padding.Vertical + box.Border.Vertical;
+#if STARLING_BLOOD_ENGINE
+        Span<double> sizes = [contentHeight, ratio, horizontal, vertical];
+        if (Starling.Codecs.BloodNative.TrySizingAspectTransfer(sizes, borderBox, fromWidth: false))
+        {
+            return sizes[0];
+        }
+#endif
+        return borderBox
+            ? Math.Max(0, ((contentHeight + vertical) * ratio) - horizontal)
             : contentHeight * ratio;
+    }
 
     internal static bool UsesBorderBox(Box.Box box)
         => box.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" }
@@ -496,6 +520,11 @@ internal static class IntrinsicSizes
                         // An auto width under a probe is the probe itself. Only
                         // the measured content can supply the size keyword.
                         contribution = BlockLayout.ApplySize(bb, size, contribution, null, horizontal: true);
+                    }
+
+                    if (bb.IntrinsicTransferredMinWidth is { } transferredMinWidth)
+                    {
+                        contribution = Math.Max(contribution, transferredMinWidth);
                     }
 
                     if (maxWidthLimit is { } maxWidthCap)

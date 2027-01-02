@@ -679,7 +679,8 @@ internal readonly record struct ColumnLayout(double Width, double Gap, int Count
                 {
                     var edge = origin + limit;
                     var canSlice = piece.Slicing == SliceMode.Anywhere || piece.Slicing == SliceMode.ColumnStart && !hasContent;
-                    if ((placed is not null || piece.Limits.HasValue) && canSlice && slices < maxSlices
+                    if ((placed is not null || piece.Limits.HasValue
+                        || piece.Box.Children.Count == 0 && piece.Box.Style?.Get(PropertyId.Height) is null or CssKeyword { Name: "auto" }) && canSlice && slices < maxSlices
                         && (!hasContent || piece.Bottom - piece.Top > limit)
                         && TrySlice(piece, origin, edge, out var sliceEdge))
                     {

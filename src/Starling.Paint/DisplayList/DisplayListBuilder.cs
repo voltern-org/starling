@@ -1454,7 +1454,7 @@ public sealed partial class DisplayListBuilder
             }
             else
             {
-                EmitBorders(bounds, border, activeList, current, cull, style, radii);
+                EmitBorders(bounds, border, activeList, current, cull, style, radii, BackgroundColorSnaps(box, current));
             }
 
             EmitOutline(bounds, activeList, current, cull, style, radii);
@@ -2401,7 +2401,7 @@ public sealed partial class DisplayListBuilder
         }
     }
 
-    private static void EmitBorderOrImage(Box box, Rect bounds, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
+    private void EmitBorderOrImage(Box box, Rect bounds, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
         if (box.TableBorders is not null)
         {
@@ -2410,11 +2410,11 @@ public sealed partial class DisplayListBuilder
 
         if (!TryEmitBorderImage(style, bounds, box.Border, list, current, cull, images))
         {
-            EmitBorders(bounds, box.Border, list, current, cull, style, radii);
+            EmitBorders(bounds, box.Border, list, current, cull, style, radii, BackgroundColorSnaps(box, current));
         }
     }
 
-    private static void EmitBorders(Rect bounds, Edges border, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii)
+    private static void EmitBorders(Rect bounds, Edges border, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, bool snap = false)
     {
         var (x, y, width, height) = bounds;
         var top = border.Top;
@@ -2510,23 +2510,26 @@ public sealed partial class DisplayListBuilder
 
         {
             var b = new Rect(x, y, width, top);
-            Emit(list, new FillRect(b, topColor, FillRectPixelAlignment.Preserve), b, current, cull);
+            Emit(list, new FillRect(b, topColor, Alignment()), b, current, cull);
         }
         if (right > 0 && rightColor.A > 0)
         {
             var b = new Rect(x + width - right, y, right, height);
-            Emit(list, new FillRect(b, rightColor, FillRectPixelAlignment.Preserve), b, current, cull);
+            Emit(list, new FillRect(b, rightColor, Alignment()), b, current, cull);
         }
         if (bottom > 0 && bottomColor.A > 0)
         {
             var b = new Rect(x, y + height - bottom, width, bottom);
-            Emit(list, new FillRect(b, bottomColor, FillRectPixelAlignment.Preserve), b, current, cull);
+            Emit(list, new FillRect(b, bottomColor, Alignment()), b, current, cull);
         }
         if (left > 0 && leftColor.A > 0)
         {
             var b = new Rect(x, y, left, height);
-            Emit(list, new FillRect(b, leftColor, FillRectPixelAlignment.Preserve), b, current, cull);
+            Emit(list, new FillRect(b, leftColor, Alignment()), b, current, cull);
         }
+
+        FillRectPixelAlignment Alignment()
+            => snap ? FillRectPixelAlignment.SnapToDevicePixels : FillRectPixelAlignment.Preserve;
     }
 
     private static bool IsNativeFrame(ComputedStyle style)
